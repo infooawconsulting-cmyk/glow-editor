@@ -162,3 +162,4 @@ function itemCheck(s,alt){
     res.innerHTML=`<span class="cg-sw" style="background:${hex}"></span><b style="color:${verdict[1]}">${verdict[0]}</b><div class="hint" style="margin:2px 0">Nearest colour in your palette is ${d1<16?'very close':d1<28?'fairly close':'quite different'}.</div>`;
   };
 }
+export const SEASON_DATA=SEASONS;

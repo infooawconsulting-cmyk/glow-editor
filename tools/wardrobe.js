@@ -1,10 +1,18 @@
 /* Wardrobe: closet (tap-to-cut-out), outfit builder, day planner. All stored on the phone (IndexedDB). */
 import {FilesetResolver,InteractiveSegmenter} from '../lib/vision_bundle.mjs';
+import * as X from './wardrobe-extra.js';
+import * as UI from './wardrobe-ui.js';
 const clamp=(v,a,b)=>v<a?a:v>b?b:v;
 const sstep=(a,b,x)=>{const t=clamp((x-a)/(b-a),0,1);return t*t*(3-2*t)};
 const CATS=['Tops','Bottoms','Dresses','Outerwear','Shoes','Bags','Accessories','Other'];
 const BGS=['#ffffff','#fff4f1','#f6ecdd','#e9eef7','#111111','#fbd5dc','#d7f7e8'];
-let ctx=null,root=null,store=null,tab='closet',items=[],outfits=[],plans=[],cat='All';
+let ctx=null,root=null,store=null,tab='closet',items=[],outfits=[],plans=[],pal=null,palName='';
+/** bundle of shared state/helpers for the screens in wardrobe-ui.js */
+const W=()=>({ctx,store,el,itemURL,loadImg,addFlow,builder,render:()=>render(),refresh,items,outfits,pal,palName,itemURL,get:()=>({items,outfits,plans,pal,palName,itemURL})});
+async function loadPalette(){
+  pal=null;palName='';
+  try{const col=await store.get('kv','colours');if(col&&col.result){const m=await import('./colours.js');palName=col.result.manual||col.result.top[0];const s=m.SEASON_DATA[palName];if(s)pal=s.pal.concat(s.lips);}}catch(e){console.warn('palette',e);}
+}
 let seg=null;
 const urlOf=new Map();
 const itemURL=it=>{if(!urlOf.has(it.id))urlOf.set(it.id,URL.createObjectURL(it.blob));return urlOf.get(it.id);};
@@ -69,7 +77,7 @@ function autoMask(base){ // plain-background removal: distance from border colou
 /* ---- UI ---- */
 export async function mount(rootEl,c){
   ctx=c;root=rootEl;store=c.store;
-  await refresh();render();
+  await refresh();await loadPalette();render();
 }
 export function unmount(){for(const u of urlOf.values())URL.revokeObjectURL(u);urlOf.clear();document.querySelectorAll('.wd-modal').forEach(m=>m.remove());if(root)root.innerHTML='';}
 async function refresh(){
@@ -79,43 +87,16 @@ async function refresh(){
 }
 function render(){
   root.innerHTML='';
-  const tabs=el(`<div class="wd-tabs">${['closet','outfits','plan'].map(t=>`<button data-t="${t}" class="${tab===t?'on':''}">${{closet:'👗 Closet',outfits:'🧥 Outfits',plan:'📅 Plan'}[t]}</button>`).join('')}</div>`);
+  const tabs=el(`<div class="wd-tabs five">${['closet','outfits','plan','stats','trips'].map(t=>`<button data-t="${t}" class="${tab===t?'on':''}">${{closet:'👗 Closet',outfits:'🧥 Outfits',plan:'📅 Plan',stats:'📊 Stats',trips:'🧳 Trips'}[t]}</button>`).join('')}</div>`);
   tabs.onclick=e=>{const t=e.target.closest('button');if(t){tab=t.dataset.t;render();}};
   root.appendChild(tabs);
   const body=el('<div class="tool-pad"></div>');root.appendChild(body);
-  ({closet:renderCloset,outfits:renderOutfits,plan:renderPlan}[tab])(body);
+  ({closet:renderCloset,outfits:renderOutfits,plan:renderPlan,stats:b=>UI.renderStats(b,W()),trips:b=>UI.renderTrips(b,W())}[tab])(body);
 }
-/* ===== closet ===== */
-function renderCloset(b){
-  const chips=el(`<div class="chips">${['All',...CATS].map(k=>`<button class="chip ${cat===k?'on':''}" data-k="${k}">${k}</button>`).join('')}</div>`);
-  chips.onclick=e=>{const k=e.target.closest('.chip');if(k){cat=k.dataset.k;render();}};
-  b.appendChild(chips);
-  const add=el('<button class="primary xl">＋ Add clothes</button>');
-  const fi=el('<input type="file" accept="image/*" multiple hidden>');
-  add.onclick=()=>fi.click();
-  fi.onchange=async()=>{const fl=[...fi.files];fi.value='';for(const f of fl){await addFlow(f);}await refresh();render();};
-  b.appendChild(add);b.appendChild(fi);
-  const list=items.filter(i=>cat==='All'||i.cat===cat);
-  if(!list.length){b.appendChild(el(`<p class="hint" style="text-align:center;margin-top:18px">${items.length?'Nothing in this category yet.':'Your closet is empty. Add a photo of a piece of clothing, tap it, and Glow cuts it out for you.'}</p>`));return;}
-  const g=el('<div class="wd-grid"></div>');
-  list.forEach(it=>{const d=el(`<button class="wd-item"><img src="${itemURL(it)}" alt=""><span>${it.name||it.cat}</span></button>`);d.onclick=()=>itemSheet(it);g.appendChild(d);});
-  b.appendChild(g);
-}
-function itemSheet(it){
-  const m=el(`<div class="wd-modal"><div class="card">
-    <img class="wd-big" src="${itemURL(it)}" alt="">
-    <input type="text" id="n" value="${(it.name||'').replace(/"/g,'&quot;')}" placeholder="Name (e.g. black blazer)">
-    <select id="c">${CATS.map(k=>`<option ${k===it.cat?'selected':''}>${k}</option>`).join('')}</select>
-    <button class="primary xl" id="s">Save</button><button class="ghost xl" id="o">Use in a new outfit</button>
-    <button class="link" id="d">Delete this item</button><button class="link" id="x">Close</button></div></div>`);
-  document.body.appendChild(m);
-  m.querySelector('#x').onclick=()=>m.remove();
-  m.querySelector('#s').onclick=async()=>{it.name=m.querySelector('#n').value.trim();it.cat=m.querySelector('#c').value;await store.put('items',it);m.remove();await refresh();render();};
-  m.querySelector('#o').onclick=()=>{m.remove();builder(null,[it.id]);};
-  m.querySelector('#d').onclick=async()=>{if(!confirm('Delete this item? It will also be removed from saved outfits.'))return;await store.del('items',it.id);m.remove();await refresh();render();};
-}
+/* ===== closet (screens live in wardrobe-ui.js) ===== */
+function renderCloset(b){return UI.renderCloset(b,W());}
 /* add flow: tap to cut out */
-function addFlow(file){
+function addFlow(file,wish=false){
   return new Promise(async resolve=>{
     const url=URL.createObjectURL(file);let im;
     try{im=await loadImg(url);}catch(e){ctx.toast('Could not read that photo');resolve();return;}
@@ -129,6 +110,7 @@ function addFlow(file){
         <button class="chip on" id="mAdd" hidden>＋ Add area</button><button class="chip" id="mSub" hidden>－ Remove area</button><button class="chip" id="auto">Auto cut-out</button><button class="chip" id="whole">Keep whole photo</button><button class="chip" id="redo">Start over</button>
       </div>
       <input type="text" id="n" placeholder="Name (e.g. black blazer)"><select id="c">${CATS.map(k=>`<option>${k}</option>`).join('')}</select>
+      <label class="chip-row"><input type="checkbox" id="wish" ${wish?'checked':''}> Wishlist item (not owned yet)</label>
       <button class="primary xl" id="save" disabled>Save to closet</button><button class="link" id="skip">Skip this photo</button>
     </div></div>`);
     document.body.appendChild(m);
@@ -173,7 +155,7 @@ function addFlow(file){
       const S2=Math.min(1,900/Math.max(result.width,result.height)),o=document.createElement('canvas');o.width=Math.round(result.width*S2);o.height=Math.round(result.height*S2);o.getContext('2d').drawImage(result,0,0,o.width,o.height);
       const blob=await new Promise(r=>o.toBlob(r,'image/png'));
       await store.keepSafe();
-      await store.put('items',{id:store.uid(),name:m.querySelector('#n').value.trim(),cat:m.querySelector('#c').value,blob,created:Date.now(),w:o.width,h:o.height});
+      await store.put('items',{id:store.uid(),name:m.querySelector('#n').value.trim(),cat:m.querySelector('#c').value,blob,created:Date.now(),w:o.width,h:o.height,color:X.dominantColour(o),season:'All year',tags:[],worn:[],brand:'',price:'',notes:'',wish:m.querySelector('#wish').checked});
       ctx.toast('Saved to closet ✓');done();
     };
   });
@@ -183,20 +165,26 @@ function renderOutfits(b){
   const nb=el('<button class="primary xl">＋ New outfit</button>');
   nb.onclick=()=>{if(!items.length){ctx.toast('Add some clothes to your closet first');tab='closet';render();return;}builder(null,[]);};
   b.appendChild(nb);
+  const sg=el('<button class="ghost xl">✨ Suggest outfits from my closet</button>');
+  sg.onclick=()=>{if(items.filter(i=>!i.wish).length<2){ctx.toast('Add more clothes first');return;}UI.suggestSheet(W());};
+  b.appendChild(sg);
   if(!outfits.length){b.appendChild(el('<p class="hint" style="text-align:center;margin-top:18px">No outfits yet. Combine pieces from your closet into looks you can plan.</p>'));return;}
   const g=el('<div class="wd-grid out"></div>');
   outfits.forEach(o=>{const url=o.thumb?URL.createObjectURL(o.thumb):'';const d=el(`<button class="wd-item"><img src="${url}" alt=""><span>${o.name||'Outfit'}</span></button>`);d.onclick=()=>builder(o,[]);g.appendChild(d);});
   b.appendChild(g);
 }
-async function builder(existing,startIds){
+async function builder(existing,startIds,preLayout){
   const CW=1080,CH=1350;
-  const state=existing?JSON.parse(JSON.stringify({bg:existing.bg,layout:existing.layout})):{bg:'#ffffff',layout:[]};
+  const state=existing?JSON.parse(JSON.stringify({bg:existing.bg,layout:existing.layout,pose:existing.pose||null,pw:existing.pw||0,ph:existing.ph||0})):{bg:'#ffffff',layout:[],pose:null,pw:0,ph:0};
+  let photoBlob=existing&&existing.photo||null,photoImg=null;
+  if(photoBlob){try{photoImg=await loadImg(URL.createObjectURL(photoBlob));}catch(e){photoBlob=null;}}
   const imgs=new Map();
   const getI=async id=>{if(imgs.has(id))return imgs.get(id);const it=items.find(x=>x.id===id);if(!it)return null;const i=await loadImg(itemURL(it));imgs.set(id,i);return i;};
   let selIdx=-1;
   const m=el(`<div class="wd-modal full"><div class="wd-edit">
     <div class="wd-stage"><canvas id="cv" width="${CW}" height="${CH}"></canvas></div>
     <div class="sw" id="bgs"></div>
+    <div class="row" style="gap:6px;flex-wrap:wrap;justify-content:center"><button class="chip" id="ph">📷 Photo of me</button><button class="chip on" id="ap" hidden>✨ Auto-place on me</button><button class="chip" id="rp" hidden>Remove photo</button><button class="chip" id="wt">✓ Wore it today</button></div><input type="file" id="phf" accept="image/*" hidden>
     <div id="ctl" hidden>
       <label class="sl"><div class="t"><span>Size</span><b id="sv"></b></div><input type="range" id="sz" min="10" max="200"></label>
       <label class="sl"><div class="t"><span>Rotate</span><b id="rv"></b></div><input type="range" id="rt" min="-90" max="90"></label>
@@ -212,6 +200,7 @@ async function builder(existing,startIds){
   const cv=m.querySelector('#cv'),cx=cv.getContext('2d');
   const draw=async(forExport)=>{
     cx.fillStyle=state.bg;cx.fillRect(0,0,CW,CH);
+    if(photoImg){const s=Math.max(CW/photoImg.width,CH/photoImg.height),pw=photoImg.width*s,ph=photoImg.height*s;cx.drawImage(photoImg,(CW-pw)/2,(CH-ph)/2,pw,ph);}
     for(let i=0;i<state.layout.length;i++){
       const L=state.layout[i],im=await getI(L.id);if(!im)continue;
       const w=CW*.42*L.s,h=w*im.height/im.width;
@@ -228,9 +217,29 @@ async function builder(existing,startIds){
   const strip=m.querySelector('#strip');
   items.forEach(it=>{const b=el(`<button><img src="${itemURL(it)}" alt=""></button>`);b.onclick=async()=>{state.layout.push({id:it.id,x:.5,y:.5,s:.7,r:0});selIdx=state.layout.length-1;sync();await draw();};strip.appendChild(b);});
   // start items
+  if(preLayout)state.layout.push(...preLayout.map(l=>({...l})));
   for(const id of startIds)state.layout.push({id,x:.5,y:.5,s:.8,r:0});
   state.layout=state.layout.filter(L=>items.some(i=>i.id===L.id));
   await draw();
+  // photo of me + auto-place (uses body detection on the photo; plain geometry to place pieces)
+  const phb=m.querySelector('#ph'),apb=m.querySelector('#ap'),rpb=m.querySelector('#rp'),phf=m.querySelector('#phf');
+  const syncPh=()=>{apb.hidden=!(photoImg&&state.pose);rpb.hidden=!photoImg;};syncPh();
+  phb.onclick=()=>phf.click();
+  phf.onchange=async()=>{const f=phf.files[0];phf.value='';if(!f)return;ctx.toast('Finding your body in the photo…',3000);
+    try{const r=await UI.loadPhotoOfMe(f);photoBlob=r.blob;photoImg=await loadImg(URL.createObjectURL(r.blob));state.pose=r.pose;state.pw=r.w;state.ph=r.h;syncPh();await draw();
+      ctx.toast(r.pose?'Now tap “Auto-place on me”':'No body found. You can still place pieces by hand.',3500);}catch(e){console.error(e);ctx.toast('Could not use that photo');}};
+  rpb.onclick=async()=>{photoImg=null;photoBlob=null;state.pose=null;syncPh();await draw();};
+  apb.onclick=async()=>{
+    const lm=UI.poseToCanvas(state.pose,photoImg.width,photoImg.height,CW,CH),list=[];
+    for(const L of state.layout){const it=items.find(i=>i.id===L.id),im=await getI(L.id);if(it&&im)list.push({id:it.id,cat:it.cat,w:im.width,h:im.height});}
+    if(!list.length){ctx.toast('Add some pieces first');return;}
+    state.layout=UI.autoPlace(list,lm,CW,CH);selIdx=-1;sync();await draw();ctx.toast('Placed. Drag or resize to fine-tune.',3000);
+  };
+  m.querySelector('#wt').onclick=async()=>{
+    if(!state.layout.length)return;const t=X.today();
+    for(const L of state.layout){const it=items.find(i=>i.id===L.id);if(it){it.worn=it.worn||[];if(!it.worn.includes(t)){it.worn.push(t);await store.put('items',it);}}}
+    ctx.toast('Marked as worn today ✓');
+  };
   // dragging
   let drag=null;
   const hit=(nx,ny)=>{for(let i=state.layout.length-1;i>=0;i--){const L=state.layout[i],im=imgs.get(L.id);if(!im)continue;const w=L.s*.42,h=w*im.height/im.width*CW/CH;
@@ -251,7 +260,7 @@ async function builder(existing,startIds){
     const full=await render2(),th=document.createElement('canvas');th.width=540;th.height=675;th.getContext('2d').drawImage(full,0,0,540,675);
     const thumb=await new Promise(r=>th.toBlob(r,'image/jpeg',.85));
     await store.keepSafe();
-    await store.put('outfits',{id:existing?existing.id:store.uid(),name:m.querySelector('#nm').value.trim()||'Outfit',bg:state.bg,layout:state.layout,thumb,created:existing?existing.created:Date.now()});
+    await store.put('outfits',{id:existing?existing.id:store.uid(),name:m.querySelector('#nm').value.trim()||'Outfit',bg:state.bg,layout:state.layout,thumb,photo:photoBlob,pose:state.pose,pw:state.pw,ph:state.ph,created:existing?existing.created:Date.now()});
     ctx.toast('Outfit saved ✓');m.remove();await refresh();render();
   };
   m.querySelector('#sh').onclick=async()=>{
@@ -288,11 +297,19 @@ function daySheet(key){
   const p=plans.find(x=>x.id===key)||{id:key,outfitId:null,note:''};
   const m=el(`<div class="wd-modal"><div class="card"><h2>${new Date(key+'T12:00:00').toLocaleDateString(undefined,{weekday:'long',day:'numeric',month:'long'})}</h2>
     <div class="wd-strip" id="os"></div><input type="text" id="nt" placeholder="Note (event, weather…)" value="${(p.note||'').replace(/"/g,'&quot;')}">
-    <button class="primary xl" id="s">Save</button><button class="link" id="c">Clear this day</button><button class="link" id="x">Close</button></div></div>`);
+    <div id="warn" class="cg-warn" hidden></div>
+    <button class="primary xl" id="s">Save</button><button class="ghost xl" id="wr">✓ Mark this outfit as worn</button><button class="link" id="c">Clear this day</button><button class="link" id="x">Close</button></div></div>`);
   document.body.appendChild(m);
   const os=m.querySelector('#os');
+  const warnEl=m.querySelector('#warn');
+  const checkRepeat=o=>{const recent=[];for(const L of (o&&o.layout)||[]){const it=items.find(i=>i.id===L.id);if(!it)continue;
+    if((it.worn||[]).some(d=>{const diff=Math.abs((new Date(key+'T12:00:00')-new Date(d+'T12:00:00'))/864e5);return diff>0&&diff<=14;}))recent.push(it.name||it.cat);}
+    warnEl.hidden=!recent.length;if(recent.length)warnEl.textContent='You wore '+recent.slice(0,3).join(', ')+(recent.length>3?' and more':'')+' in the last 2 weeks.';};
+  checkRepeat(outfits.find(o=>o.id===p.outfitId));
   if(!outfits.length)os.innerHTML='<p class="hint">Create an outfit first.</p>';
-  outfits.forEach(o=>{const b=el(`<button class="${p.outfitId===o.id?'on':''}"><img src="${o.thumb?URL.createObjectURL(o.thumb):''}" alt=""></button>`);b.onclick=()=>{p.outfitId=o.id;os.querySelectorAll('button').forEach(x=>x.classList.remove('on'));b.classList.add('on');};os.appendChild(b);});
+  outfits.forEach(o=>{const b=el(`<button class="${p.outfitId===o.id?'on':''}"><img src="${o.thumb?URL.createObjectURL(o.thumb):''}" alt=""></button>`);b.onclick=()=>{p.outfitId=o.id;os.querySelectorAll('button').forEach(x=>x.classList.remove('on'));b.classList.add('on');checkRepeat(o);};os.appendChild(b);});
+  m.querySelector('#wr').onclick=async()=>{const o=outfits.find(x=>x.id===p.outfitId);if(!o){ctx.toast('Choose an outfit first');return;}
+    for(const L of o.layout){const it=items.find(i=>i.id===L.id);if(it){it.worn=it.worn||[];if(!it.worn.includes(key)){it.worn.push(key);await store.put('items',it);}}}ctx.toast('Marked as worn ✓');};
   m.querySelector('#x').onclick=()=>m.remove();
   m.querySelector('#s').onclick=async()=>{p.note=m.querySelector('#nt').value.trim();await store.keepSafe();if(!p.outfitId&&!p.note)await store.del('plans',key);else await store.put('plans',p);m.remove();await refresh();render();};
   m.querySelector('#c').onclick=async()=>{await store.del('plans',key);m.remove();await refresh();render();};
