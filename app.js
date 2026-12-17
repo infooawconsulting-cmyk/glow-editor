@@ -7,19 +7,19 @@ const view=$('#view'),vctx=view.getContext('2d');
 /* ============ state ============ */
 const DEF={
   master:0,smooth:0,tone:0,glow:0,slim:0,eyeBig:0,nose:0,lipFull:0,waist:0,hips:0,legs:0,eyeBright:0,teeth:0,
-  lipA:0,lipColor:'#b5334f',lipGloss:0,blushA:0,blushColor:'#ee8a85',shadowA:0,shadowColor:'#9a7468',linerA:0,wing:0,browA:0,
+  contourA:0,hlA:0,lipA:0,lipColor:'#b5334f',lipGloss:0,blushA:0,blushColor:'#ee8a85',shadowA:0,shadowColor:'#9a7468',linerA:0,wing:0,browA:0,
   exposure:0,contrast:0,highlights:0,shadows:0,saturation:0,warmth:0,tint:0,fade:0,sharpen:0,vignette:0,grain:0,
   filter:'none',filterAmt:100,
   bg:'none',bgColor:'#ffffff',bgBlur:75,bgEdge:30,
 };
-const MW={smooth:.6,tone:.4,glow:.45,eyeBright:.45,teeth:.25,browA:.55,linerA:.4,wing:0,shadowA:.22,blushA:.4,lipGloss:.25,slim:0,eyeBig:0,nose:0,lipFull:0,waist:0,hips:0,legs:0};
+const MW={smooth:.6,tone:.4,glow:.45,eyeBright:.45,teeth:.25,browA:.55,linerA:.4,wing:0,shadowA:.22,blushA:.85,contourA:1.1,hlA:.6,lipGloss:.25,lipFull:.7,slim:0,eyeBig:0,nose:0,waist:0,hips:0,legs:0};
 let P={...DEF};
 const G0={rot:0,flip:false,angle:0,aspect:'orig',zoom:1,px:0,py:0};
 let G={...G0};
 let overlays=[],sel=-1,curTab='beauty';
 
 const STAGE={};
-['smooth','tone','glow','eyeBright','teeth','lipA','lipColor','lipGloss','blushA','blushColor','shadowA','shadowColor','linerA','wing','browA','bg','bgColor','bgBlur','bgEdge'].forEach(k=>STAGE[k]=0);
+['smooth','tone','glow','eyeBright','teeth','lipA','lipColor','lipGloss','blushA','blushColor','shadowA','shadowColor','linerA','wing','browA','contourA','hlA','bg','bgColor','bgBlur','bgEdge'].forEach(k=>STAGE[k]=0);
 ['slim','eyeBig','nose','lipFull','waist','hips','legs'].forEach(k=>STAGE[k]=1);
 ['exposure','contrast','highlights','shadows','saturation','warmth','tint','fade','sharpen','vignette','grain','filter','filterAmt'].forEach(k=>STAGE[k]=2);
 
@@ -254,7 +254,7 @@ function resetBtn(parent,keys,fn){const b=document.createElement('button');b.cla
 const TABS=[
  {id:'beauty',name:'Beauty',icon:'✨',build(p){
    const m=slider(p,'master','Beauty',0,100,{cls:'master',set:v=>{P.master=v;for(const k in MW){P[k]=Math.min(100,Math.round(v*MW[k]));}refreshSliders();schedule(0);}});
-   const hint=document.createElement('div');hint.className='hint';hint.textContent='One slider for the whole look. A natural makeup look: soft skin, defined brows, eyes, blush. Fine-tune in Makeup & Beauty.';p.appendChild(hint);
+   const hint=document.createElement('div');hint.className='hint';hint.textContent='One slider for the whole look. Makeup look: soft skin, blush, cheek contour, fuller lips, defined eyes. Fine-tune in Makeup.';p.appendChild(hint);
    h3(p,'Skin');slider(p,'smooth','Smooth skin');slider(p,'tone','Even tone');slider(p,'glow','Glow');
    h3(p,'Face');slider(p,'slim','Slim face');slider(p,'eyeBig','Bigger eyes');slider(p,'nose','Slim nose');slider(p,'lipFull','Fuller lips');
    h3(p,'Details');slider(p,'eyeBright','Brighten eyes');slider(p,'teeth','Whiten teeth');
@@ -267,8 +267,9 @@ const TABS=[
    h3(p,'Blush');swatches(p,'blushColor',['#f0817f','#f4a0a6','#e86b86','#e8967a','#d4707a']);slider(p,'blushA','Amount');
    h3(p,'Eyeshadow');swatches(p,'shadowColor',['#b07a8c','#c9a27a','#8a6a9e','#6e8aa6','#7a5a4a','#d9a0a8','#555555']);slider(p,'shadowA','Amount');
    h3(p,'Eyeliner');slider(p,'linerA','Liner');slider(p,'wing','Wing');
+   h3(p,'Cheeks');slider(p,'contourA','Cheekbone contour');slider(p,'hlA','Highlight');
    h3(p,'Brows');slider(p,'browA','Darken');
-   resetBtn(p,['lipA','lipGloss','blushA','shadowA','linerA','wing','browA']);
+   resetBtn(p,['lipA','lipGloss','contourA','hlA','blushA','shadowA','linerA','wing','browA']);
  }},
  {id:'adjust',name:'Adjust',icon:'🎚',build(p){
    [['exposure','Brightness'],['contrast','Contrast'],['highlights','Highlights'],['shadows','Shadows'],['saturation','Colour'],['warmth','Warmth'],['tint','Tint']].forEach(([k,l])=>slider(p,k,l,-100,100));
@@ -438,7 +439,7 @@ window.__glow={setImage,get P(){return P},setParam,get det(){return det},get pip
 window.__loadURL=async u=>{const im=new Image();im.src=u;await im.decode();await setImage(im);};
 
 /* ============ version + self-update ============ */
-const BUILD='v9';
+const BUILD='v11';
 $('#ver').textContent=BUILD;
 fetch('version.json?'+Date.now(),{cache:'no-store'}).then(r=>r.json()).then(async v=>{
   if(v.build&&v.build!==BUILD&&!sessionStorage.getItem('glowReloaded')){

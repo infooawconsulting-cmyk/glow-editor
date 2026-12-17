@@ -156,6 +156,22 @@ export class Pipe{
           x.fillStyle='rgb(255,0,0)';x.fill();
         }
       });
+      const lerpP=(a,b,t)=>({x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t});
+      const cE=drawMasks(W,H,x=>{
+        x.lineCap='round';x.lineJoin='round';
+        for(const [ear,low,hol,bone] of [[234,93,207,117],[454,323,427,346]]){
+          const S=lerpP(F[ear],F[low],.5),E=lerpP(F[hol],F[low],.1);
+          // contour (R): soft band under the cheekbone, from ear towards mouth corner
+          x.strokeStyle='rgb(255,0,0)';x.lineWidth=fw*.1;x.beginPath();x.moveTo(S.x,S.y);x.lineTo(E.x,E.y);x.stroke();
+          // highlight (G): top of cheekbone
+          const ang=Math.atan2(E.y-S.y,E.x-S.x);
+          x.fillStyle='rgb(0,255,0)';x.beginPath();x.ellipse(F[bone].x,F[bone].y+fw*.02,fw*.09,fw*.04,ang,0,Math.PI*2);x.fill();
+        }
+        // nose bridge highlight (G)
+        x.strokeStyle='rgb(0,255,0)';x.lineWidth=fw*.03;x.beginPath();x.moveTo(F[168].x,F[168].y);x.lineTo(F[4].x,F[4].y-fw*.02);x.stroke();
+      });
+      M.contour=blurMask(cE[0],W,H,fw*.045,2);
+      M.hl=blurMask(cE[1],W,H,fw*.03,2);
       // lips = outer - inner
       const lipsRaw=new Uint8ClampedArray(N);
       for(let i=0;i<N;i++)lipsRaw[i]=cA[0][i]-cB[0][i];
@@ -242,9 +258,9 @@ export class Pipe{
   stage1(P,bgImg){
     const {W,H,N,src}=this;const out=new Uint8ClampedArray(src);
     const sm=P.smooth/100,tn=P.tone/100,gl=P.glow/100,eb=P.eyeBright/100,te=P.teeth/100;
-    const lipA=P.lipA/100,lipG=P.lipGloss/100,blA=P.blushA/100,shA=P.shadowA/100,lnA=P.linerA/100,wg=P.wing/100,brA=P.browA/100;
+    const lipA=P.lipA/100,lipG=P.lipGloss/100,blA=P.blushA/100,shA=P.shadowA/100,lnA=P.linerA/100,wg=P.wing/100,brA=P.browA/100,coA=P.contourA/100,hlA=P.hlA/100;
     const useBg=P.bg!=='none';
-    const anyBeauty=sm>0||tn>0||gl>0,anyFace=eb>0||te>0||lipA>0||lipG>0||blA>0||shA>0||lnA>0||brA>0;
+    const anyBeauty=sm>0||tn>0||gl>0,anyFace=eb>0||te>0||lipA>0||lipG>0||blA>0||shA>0||lnA>0||brA>0||coA>0||hlA>0;
     if(!anyBeauty&&!anyFace&&!useBg)return out;
     const M=this.masks();
     const skin=anyBeauty?M.skin:null;
@@ -285,7 +301,7 @@ export class Pipe{
             const lift=k*(.35+.65*L);r+=(255-r)*.22*lift+(r-110)*.1*k;g+=(255-g)*.22*lift+(g-110)*.1*k;b+=(255-b)*.22*lift+(b-110)*.1*k;}
         }
         if(shA>0){const e=M.shadow[i];if(e){const a=e/255*shA*.75,L=.299*r+.587*g+.114*b,t=clamp(L/scL,.3,1.6);r+=(sc[0]*t-r)*a;g+=(sc[1]*t-g)*a;b+=(sc[2]*t-b)*a;}}
-        if(blA>0){const e=M.blush[i];if(e){const a=e/255*blA*.6,L=.299*r+.587*g+.114*b,t=clamp(L/bcL,.3,1.8);r+=(bc[0]*t-r)*a;g+=(bc[1]*t-g)*a;b+=(bc[2]*t-b)*a;}}
+        if(blA>0){const e=M.blush[i];if(e){const a=e/255*blA*.85,L=.299*r+.587*g+.114*b,t=clamp(L/bcL,.3,1.8);r+=(bc[0]*t-r)*a;g+=(bc[1]*t-g)*a;b+=(bc[2]*t-b)*a;}}
         if(lipA>0||lipG>0){
           const e=M.lips[i];
           if(e){const k=e/255,L=.299*r+.587*g+.114*b;
@@ -301,6 +317,14 @@ export class Pipe{
         if(lnA>0){
           let e=M.liner[i];const w=M.wing[i]*wg;if(w>e)e=w;
           if(e){const a=e/255*lnA*.95;r*=1-a;g*=1-a;b*=1-a;}
+        }
+        if(coA>0){
+          const c=M.contour[i];
+          if(c){const k=c/255*coA*(M.skin?M.skin[i]/255:1)*.75;r*=1-.26*k;g*=1-.36*k;b*=1-.46*k;}
+        }
+        if(hlA>0){
+          const h=M.hl[i];
+          if(h){const k=h/255*hlA*(M.skin?M.skin[i]/255:1)*.5;r+=(255-r)*.55*k;g+=(255-g)*.5*k;b+=(255-b)*.45*k;}
         }
         if(brA>0){
           const e=M.brows[i];
@@ -349,7 +373,7 @@ export class Pipe{
     }
     if(lip>0){
       const c={x:(F[0].x+F[17].x+F[61].x+F[291].x)/4,y:(F[0].y+F[17].y+F[61].y+F[291].y)/4},lw=dist(F[61],F[291]);
-      ops.push({t:'b',x:c.x,y:c.y,r:lw*.85,s:.17*lip});
+      ops.push({t:'v',x:c.x,y:c.y,r:lw*.8,s:.22*lip,ux,uy});ops.push({t:'b',x:c.x,y:c.y,r:lw*.85,s:.05*lip});
     }
     return ops;
   }
@@ -415,6 +439,7 @@ export class Pipe{
         const ddx=x-op.x,ddy=y-op.y,d2=ddx*ddx+ddy*ddy;if(d2>=R2)continue;
         const q=1-d2/R2,f=q*q,k=(y*W+x)*2;
         if(op.t==='p'){fld[k]+=op.dx*f;fld[k+1]+=op.dy*f;}
+        else if(op.t==='v'){const dd=ddx*op.ux+ddy*op.uy;fld[k]+=op.ux*dd*op.s*f;fld[k+1]+=op.uy*dd*op.s*f;}
         else{fld[k]+=ddx*op.s*f;fld[k+1]+=ddy*op.s*f;}
       }
     }
