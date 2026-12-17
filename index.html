@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Glow">
+<meta name="theme-color" content="#fff4f1">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<title>Glow – photo editor</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="logo">Glow<span>✦</span></div>
+    <div class="hbtns">
+      <button id="btnOpen" class="ghost">Photo</button>
+      <button id="btnBefore" class="ghost" disabled>Hold: before</button>
+      <button id="btnSave" class="primary" disabled>Save</button>
+    </div>
+  </header>
+
+  <main id="stage">
+    <canvas id="view" hidden></canvas>
+    <div id="empty">
+      <div class="big">✦</div>
+      <h1>Glow</h1>
+      <p>Retouch, makeup, filters, backgrounds &amp; stickers.<br>Free, unlimited, works offline.<br>Your photos never leave this device.</p>
+      <button id="btnOpen2" class="primary xl">Choose a photo</button>
+      <small id="modelStatus">Loading beauty models…</small>
+    </div>
+    <div id="busy" hidden><div class="spin"></div><span id="busyTxt">Working…</span></div>
+  </main>
+
+  <section id="panel"></section>
+  <nav id="tabs"></nav>
+</div>
+
+<input type="file" id="file" accept="image/*" hidden>
+<input type="file" id="bgfile" accept="image/*" hidden>
+
+<div id="sheet" hidden>
+  <div class="card">
+    <h2>Your photo is ready ✓</h2>
+    <img id="sheetImg" alt="">
+    <button id="btnShare" class="primary xl">Save to Photos / Share</button>
+    <button id="btnDl" class="ghost xl">Download file</button>
+    <button id="btnClose" class="link">Close</button>
+    <small>On iPhone: tap “Save to Photos / Share”, then choose “Save Image”.</small>
+  </div>
+</div>
+<div id="toast"></div>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>

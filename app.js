@@ -1,0 +1,415 @@
+import {FilesetResolver,FaceLandmarker,ImageSegmenter,PoseLandmarker} from './lib/vision_bundle.mjs';
+import {Pipe,FILTERS,makeAdjust,adjustPass,clamp,dist,sstep} from './engine.js';
+
+const $=s=>document.querySelector(s);
+const view=$('#view'),vctx=view.getContext('2d');
+
+/* ============ state ============ */
+const DEF={
+  master:0,smooth:0,tone:0,glow:0,slim:0,eyeBig:0,nose:0,lipFull:0,waist:0,hips:0,legs:0,eyeBright:0,teeth:0,
+  lipA:0,lipColor:'#b5334f',lipGloss:0,blushA:0,blushColor:'#f0817f',shadowA:0,shadowColor:'#b07a8c',linerA:0,wing:0,browA:0,
+  exposure:0,contrast:0,highlights:0,shadows:0,saturation:0,warmth:0,tint:0,fade:0,sharpen:0,vignette:0,grain:0,
+  filter:'none',filterAmt:100,
+  bg:'none',bgColor:'#ffffff',bgBlur:75,bgEdge:30,
+};
+const MW={smooth:1.35,tone:.95,glow:1.05,slim:1.15,eyeBig:.65,nose:.65,lipFull:.75,waist:.95,hips:.85,legs:.65,eyeBright:.85,teeth:.5};
+let P={...DEF};
+const G0={rot:0,flip:false,angle:0,aspect:'orig',zoom:1,px:0,py:0};
+let G={...G0};
+let overlays=[],sel=-1,curTab='beauty';
+
+const STAGE={};
+['smooth','tone','glow','eyeBright','teeth','lipA','lipColor','lipGloss','blushA','blushColor','shadowA','shadowColor','linerA','wing','browA','bg','bgColor','bgBlur','bgEdge'].forEach(k=>STAGE[k]=0);
+['slim','eyeBig','nose','lipFull','waist','hips','legs'].forEach(k=>STAGE[k]=1);
+['exposure','contrast','highlights','shadows','saturation','warmth','tint','fade','sharpen','vignette','grain','filter','filterAmt'].forEach(k=>STAGE[k]=2);
+
+let img=null,pipe=null,det=null,bgImg=null,pixCanvas=null,bufs=[null,null,null],dirty=0,raf=0,showOrig=false;
+
+/* ============ UI helpers ============ */
+function toast(msg,ms=2600){const t=$('#toast');t.textContent=msg;t.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>t.classList.remove('show'),ms);}
+function busy(on,txt){$('#busy').hidden=!on;if(txt)$('#busyTxt').textContent=txt;}
+const nextFrame=()=>new Promise(r=>{let d=false;const f=()=>{if(!d){d=true;r();}};requestAnimationFrame(()=>setTimeout(f,16));setTimeout(f,120);});
+
+/* ============ models ============ */
+let models=null,modelsPromise=null;
+async function loadModels(){
+  if(modelsPromise)return modelsPromise;
+  modelsPromise=(async()=>{
+    const fs=await FilesetResolver.forVisionTasks('./lib');
+    const base=(p)=>({modelAssetPath:p,delegate:'CPU'});
+    const face=await FaceLandmarker.createFromOptions(fs,{baseOptions:base('./models/face_landmarker.task'),runningMode:'IMAGE',numFaces:3});
+    const seg=await ImageSegmenter.createFromOptions(fs,{baseOptions:base('./models/selfie_multiclass.tflite'),runningMode:'IMAGE',outputConfidenceMasks:true,outputCategoryMask:false});
+    const pose=await PoseLandmarker.createFromOptions(fs,{baseOptions:base('./models/pose_landmarker_lite.task'),runningMode:'IMAGE',numPoses:1});
+    models={face,seg,pose};return models;
+  })();
+  modelsPromise.then(()=>{$('#modelStatus').textContent='Ready – works offline ✓';},e=>{console.error(e);$('#modelStatus').textContent='Could not load beauty models (basic tools still work)';modelsPromise=null;});
+  return modelsPromise;
+}
+
+async function detect(canvas){
+  const out={};
+  let m;try{m=await loadModels();}catch(e){return out;}
+  try{
+    const r=m.face.detect(canvas);
+    if(r.faceLandmarks&&r.faceLandmarks.length){
+      let best=null,bs=0;
+      for(const f of r.faceLandmarks){let x0=1,x1=0,y0=1,y1=0;for(const p of f){x0=Math.min(x0,p.x);x1=Math.max(x1,p.x);y0=Math.min(y0,p.y);y1=Math.max(y1,p.y);}const s=(x1-x0)*(y1-y0);if(s>bs){bs=s;best=f;}}
+      out.face=best.map(p=>({x:p.x,y:p.y}));
+    }
+  }catch(e){console.warn('face',e);}
+  try{
+    const r=m.seg.segment(canvas);const cm=r.confidenceMasks;
+    if(cm&&cm.length>=4){
+      const sw=cm[0].width,sh=cm[0].height,n=sw*sh;
+      const c0=cm[0].getAsFloat32Array(),c2=cm[2].getAsFloat32Array(),c3=cm[3].getAsFloat32Array();
+      const sk=new Float32Array(n),pe=new Float32Array(n);
+      for(let i=0;i<n;i++){sk[i]=Math.min(1,c2[i]+c3[i]);pe[i]=sstep(.25,.75,1-c0[i]);}
+      out.skinSeg=sk;out.personSeg=pe;out.sw=sw;out.sh=sh;
+    }
+    try{r.close&&r.close();}catch(e){}
+  }catch(e){console.warn('seg',e);}
+  try{
+    const r=m.pose.detect(canvas);
+    if(r.landmarks&&r.landmarks[0])out.pose=r.landmarks[0].map(p=>({x:p.x,y:p.y,visibility:p.visibility}));
+  }catch(e){console.warn('pose',e);}
+  return out;
+}
+
+/* ============ loading a photo ============ */
+async function openFile(file){
+  if(!file)return;
+  busy(true,'Opening photo…');await nextFrame();
+  try{
+    const url=URL.createObjectURL(file);
+    const im=new Image();im.decoding='async';im.src=url;await im.decode();
+    await setImage(im);
+  }catch(e){console.error(e);toast('Could not open that photo');}
+  busy(false);
+}
+async function setImage(im){
+  img=im;
+  const nw=im.naturalWidth||im.width,nh=im.naturalHeight||im.height;
+  const sc=Math.min(1,1100/Math.max(nw,nh)),W=Math.round(nw*sc),H=Math.round(nh*sc);
+  busy(true,models?'Finding face & body…':'Loading beauty models…');await nextFrame();
+  const dc=document.createElement('canvas');const ds=Math.min(1,1280/Math.max(nw,nh));
+  dc.width=Math.round(nw*ds);dc.height=Math.round(nh*ds);dc.getContext('2d').drawImage(im,0,0,dc.width,dc.height);
+  det=await detect(dc);
+  busy(true,'Preparing…');await nextFrame();
+  pipe=new Pipe(W,H,det,im);
+  pixCanvas=document.createElement('canvas');pixCanvas.width=W;pixCanvas.height=H;
+  P={...DEF};G={...G0};overlays=[];sel=-1;bufs=[null,null,null];dirty=0;
+  $('#empty').hidden=true;view.hidden=false;
+  $('#btnSave').disabled=false;$('#btnBefore').disabled=false;
+  buildThumbs();switchTab(curTab,true);
+  draw();busy(false);
+  const notes=[];
+  if(!det.face)notes.push('No face found – face tools are off for this photo');
+  else if(!det.pose)notes.push('Body not in frame – body tools are off');
+  if(notes.length)toast(notes.join('. '),4200);
+}
+
+/* ============ rendering ============ */
+function schedule(stage=3){dirty=Math.min(dirty,stage);if(!raf)raf=requestAnimationFrame(()=>{raf=0;draw();});}
+function draw(){
+  if(!pipe)return;
+  const d=dirty;dirty=3;
+  if(d<=0||!bufs[0])bufs[0]=pipe.stage1(P,bgImg);
+  if(d<=1||!bufs[1])bufs[1]=pipe.stage2(bufs[0],P);
+  if(d<=2||!bufs[2])bufs[2]=pipe.stage3(bufs[1],P);
+  const W=pipe.W,H=pipe.H;
+  const buf=showOrig?pipe.src:bufs[2];
+  pixCanvas.getContext('2d').putImageData(new ImageData(buf,W,H),0,0);
+  renderFinal(view,pixCanvas,G,showOrig?[]:overlays,true);
+}
+function setParam(k,v){P[k]=v;schedule(STAGE[k]??0);}
+
+/* geometry (rotate / flip / straighten / crop) + overlays */
+const ASPECT={orig:null,'1:1':1,'4:5':4/5,'3:4':3/4,'9:16':9/16,'16:9':16/9,'3:2':3/2};
+function renderFinal(target,pc,g,ovs,showSel,maxLong){
+  let src=pc;
+  if(g.rot%4){
+    const r=document.createElement('canvas'),q=g.rot%4;
+    r.width=q%2?pc.height:pc.width;r.height=q%2?pc.width:pc.height;
+    const x=r.getContext('2d');x.translate(r.width/2,r.height/2);x.rotate(q*Math.PI/2);x.drawImage(pc,-pc.width/2,-pc.height/2);
+    src=r;
+  }
+  const w=src.width,h=src.height;
+  const th=Math.abs(g.angle)*Math.PI/180,c=Math.cos(th),s=Math.sin(th);
+  const a=ASPECT[g.aspect]||(w/h);
+  let bw,bh;if(a>=w/h){bw=w;bh=w/a;}else{bh=h;bw=h*a;}
+  bw/=g.zoom;bh/=g.zoom;
+  const k=Math.min(1,w/(bw*c+bh*s),h/(bw*s+bh*c));bw*=k;bh*=k;
+  const sx=Math.max(0,(w-(bw*c+bh*s))/2),sy=Math.max(0,(h-(bw*s+bh*c))/2);
+  const cx=w/2+g.px*sx,cy=h/2+g.py*sy;
+  let ow=Math.round(bw),oh=Math.round(bh);
+  if(maxLong){const m=Math.max(ow,oh);if(m>maxLong){ow=Math.round(ow*maxLong/m);oh=Math.round(oh*maxLong/m);}}
+  const sc=ow/bw;
+  if(target.width!==ow||target.height!==oh){target.width=ow;target.height=oh;}
+  const x=target.getContext('2d');x.save();x.imageSmoothingQuality='high';
+  x.fillStyle='#fff';x.fillRect(0,0,ow,oh);
+  x.translate(ow/2,oh/2);x.rotate(g.angle*Math.PI/180);x.scale(sc*(g.flip?-1:1),sc);x.drawImage(src,-cx,-cy);x.restore();
+  drawOverlays(x,ow,oh,ovs,showSel);
+}
+const FONTS={sans:'-apple-system,Helvetica,Arial,sans-serif',serif:'Georgia,"Times New Roman",serif',script:'"Snell Roundhand","Brush Script MT","Segoe Script",cursive',mono:'Menlo,Consolas,monospace'};
+const EMOJI_FONT='"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif';
+function setFont(x,o,w){const px=o.size*w;x.font=o.type==='text'?`${o.bold?'700':'400'} ${px}px ${FONTS[o.font]||FONTS.sans}`:`${px}px ${EMOJI_FONT}`;return px;}
+function drawOverlays(x,w,h,list,showSel){
+  list.forEach((o,i)=>{
+    x.save();x.translate(o.x*w,o.y*h);x.rotate(o.rot*Math.PI/180);
+    x.textAlign='center';x.textBaseline='middle';const px=setFont(x,o,w);
+    if(o.type==='text'){
+      if(o.shadow){x.shadowColor='rgba(0,0,0,.45)';x.shadowBlur=px*.12;x.shadowOffsetY=px*.04;}
+      x.fillStyle=o.color;x.fillText(o.text,0,0);
+    }else x.fillText(o.text,0,0);
+    if(showSel&&i===sel){
+      x.shadowColor='transparent';const m=x.measureText(o.text),bw=m.width+px*.3,bh=px*1.25;
+      x.strokeStyle='#f0698a';x.lineWidth=Math.max(2,w*.003);x.setLineDash([w*.012,w*.01]);x.strokeRect(-bw/2,-bh/2,bw,bh);
+    }
+    x.restore();
+  });
+}
+function hitTest(nx,ny){
+  const w=view.width,h=view.height,x=view.getContext('2d');
+  for(let i=overlays.length-1;i>=0;i--){
+    const o=overlays[i];x.save();const px=setFont(x,o,w);const m=x.measureText(o.text);x.restore();
+    const bw=m.width+px*.3,bh=px*1.25;
+    const dx=nx*w-o.x*w,dy=ny*h-o.y*h,r=-o.rot*Math.PI/180;
+    const lx=dx*Math.cos(r)-dy*Math.sin(r),ly=dx*Math.sin(r)+dy*Math.cos(r);
+    if(Math.abs(lx)<=bw/2&&Math.abs(ly)<=bh/2)return i;
+  }
+  return -1;
+}
+/* drag overlays */
+let drag=null;
+view.addEventListener('pointerdown',e=>{
+  if(curTab!=='text'&&curTab!=='stickers')return;
+  const r=view.getBoundingClientRect(),nx=(e.clientX-r.left)/r.width,ny=(e.clientY-r.top)/r.height;
+  const i=hitTest(nx,ny);sel=i;
+  if(i>=0){drag={dx:overlays[i].x-nx,dy:overlays[i].y-ny};view.setPointerCapture(e.pointerId);}
+  syncSel();draw();
+});
+view.addEventListener('pointermove',e=>{
+  if(!drag||sel<0)return;
+  const r=view.getBoundingClientRect();
+  overlays[sel].x=clamp((e.clientX-r.left)/r.width+drag.dx,0,1);overlays[sel].y=clamp((e.clientY-r.top)/r.height+drag.dy,0,1);
+  schedule(3);
+});
+const endDrag=()=>{drag=null;};
+view.addEventListener('pointerup',endDrag);view.addEventListener('pointercancel',endDrag);
+
+/* ============ UI building ============ */
+const panel=$('#panel'),tabsEl=$('#tabs');
+const sliders={};
+function slider(parent,key,label,min=0,max=100,opts={}){
+  const wrap=document.createElement('label');wrap.className='sl'+(opts.cls?' '+opts.cls:'');
+  wrap.innerHTML=`<div class="t"><span>${label}</span><b></b></div><input type="range" min="${min}" max="${max}" step="${opts.step||1}">`;
+  const inp=wrap.querySelector('input'),b=wrap.querySelector('b');
+  const get=opts.get||(()=>P[key]),set=opts.set||(v=>setParam(key,v));
+  const upd=()=>{const v=+inp.value;b.textContent=opts.fmt?opts.fmt(v):v;inp.style.setProperty('--p',((v-min)/(max-min)*100)+'%');};
+  inp.value=get();upd();
+  inp.addEventListener('input',()=>{upd();set(+inp.value);});
+  parent.appendChild(wrap);
+  (sliders[key]=sliders[key]||[]).push({inp,upd,get});
+  return wrap;
+}
+function refreshSliders(){for(const k in sliders)sliders[k].forEach(s=>{s.inp.value=s.get();s.upd();});}
+const h3=(p,t)=>{const e=document.createElement('h3');e.textContent=t;p.appendChild(e);};
+function chips(parent,items,cur,onPick){
+  const c=document.createElement('div');c.className='chips';
+  items.forEach(([v,l])=>{const b=document.createElement('button');b.className='chip'+(cur()===v?' on':'');b.textContent=l;b.onclick=()=>{onPick(v);c.querySelectorAll('.chip').forEach(x=>x.classList.remove('on'));b.classList.add('on');};c.appendChild(b);});
+  parent.appendChild(c);return c;
+}
+function swatches(parent,key,cols){
+  const s=document.createElement('div');s.className='sw';
+  cols.forEach(c=>{const b=document.createElement('button');b.style.background=c;b.className=P[key]===c?'on':'';b.onclick=()=>{s.querySelectorAll('button').forEach(x=>x.classList.remove('on'));b.classList.add('on');setParam(key,c);};s.appendChild(b);});
+  const inp=document.createElement('input');inp.type='color';inp.value=P[key];inp.oninput=()=>{s.querySelectorAll('button').forEach(x=>x.classList.remove('on'));setParam(key,inp.value);};
+  s.appendChild(inp);parent.appendChild(s);
+}
+function resetKeys(keys){keys.forEach(k=>P[k]=DEF[k]);bufs=[null,null,null];schedule(0);switchTab(curTab,true);}
+function resetBtn(parent,keys,fn){const b=document.createElement('button');b.className='reset';b.textContent='Reset this tab';b.onclick=fn||(()=>resetKeys(keys));parent.appendChild(b);}
+
+const TABS=[
+ {id:'beauty',name:'Beauty',icon:'✨',build(p){
+   const m=slider(p,'master','Beauty',0,100,{cls:'master',set:v=>{P.master=v;for(const k in MW){P[k]=Math.min(100,Math.round(v*MW[k]));}refreshSliders();schedule(0);}});
+   const hint=document.createElement('div');hint.className='hint';hint.textContent='One slider for the whole look. Fine-tune below.';p.appendChild(hint);
+   h3(p,'Skin');slider(p,'smooth','Smooth skin');slider(p,'tone','Even tone');slider(p,'glow','Glow');
+   h3(p,'Face');slider(p,'slim','Slim face');slider(p,'eyeBig','Bigger eyes');slider(p,'nose','Slim nose');slider(p,'lipFull','Fuller lips');
+   h3(p,'Details');slider(p,'eyeBright','Brighten eyes');slider(p,'teeth','Whiten teeth');
+   h3(p,'Body');slider(p,'waist','Waist');slider(p,'hips','Hips & thighs');slider(p,'legs','Legs');
+   resetBtn(p,Object.keys(MW).concat('master'));
+ }},
+ {id:'makeup',name:'Makeup',icon:'💄',build(p){
+   h3(p,'Lipstick');swatches(p,'lipColor',['#b5334f','#d9546e','#e8858f','#c7625b','#8e2a3c','#6b1d2e','#d98a7a','#e0527d']);
+   slider(p,'lipA','Colour');slider(p,'lipGloss','Gloss');
+   h3(p,'Blush');swatches(p,'blushColor',['#f0817f','#f4a0a6','#e86b86','#e8967a','#d4707a']);slider(p,'blushA','Amount');
+   h3(p,'Eyeshadow');swatches(p,'shadowColor',['#b07a8c','#c9a27a','#8a6a9e','#6e8aa6','#7a5a4a','#d9a0a8','#555555']);slider(p,'shadowA','Amount');
+   h3(p,'Eyeliner');slider(p,'linerA','Liner');slider(p,'wing','Wing');
+   h3(p,'Brows');slider(p,'browA','Darken');
+   resetBtn(p,['lipA','lipGloss','blushA','shadowA','linerA','wing','browA']);
+ }},
+ {id:'adjust',name:'Adjust',icon:'🎚',build(p){
+   [['exposure','Brightness'],['contrast','Contrast'],['highlights','Highlights'],['shadows','Shadows'],['saturation','Colour'],['warmth','Warmth'],['tint','Tint']].forEach(([k,l])=>slider(p,k,l,-100,100));
+   slider(p,'fade','Fade',0,100);slider(p,'sharpen','Sharpen',0,100);slider(p,'vignette','Vignette',0,100);slider(p,'grain','Grain',0,100);
+   resetBtn(p,['exposure','contrast','highlights','shadows','saturation','warmth','tint','fade','sharpen','vignette','grain']);
+ }},
+ {id:'filters',name:'Filters',icon:'🎞',build(p){
+   const t=document.createElement('div');t.className='thumbs';
+   Object.keys(FILTERS).forEach(name=>{
+     const b=document.createElement('button');b.className=P.filter===name?'on':'';
+     const c=thumbCanvases[name];b.appendChild(c||document.createElement('canvas'));
+     const s=document.createElement('span');s.textContent=name==='none'?'Original':name[0].toUpperCase()+name.slice(1);b.appendChild(s);
+     b.onclick=()=>{t.querySelectorAll('button').forEach(x=>x.classList.remove('on'));b.classList.add('on');setParam('filter',name);};
+     t.appendChild(b);
+   });
+   p.appendChild(t);slider(p,'filterAmt','Intensity',0,100);
+   resetBtn(p,['filter','filterAmt']);
+ }},
+ {id:'bg',name:'Background',icon:'🏞',build(p){
+   const hint=document.createElement('div');hint.className='hint';hint.textContent=det&&det.personSeg?'Replace or blur what’s behind you.':'Background tools need the models to load.';p.appendChild(hint);
+   chips(p,[['none','Original'],['blur','Blur'],['white','White'],['blush','Blush'],['cream','Cream'],['black','Black'],['sunset','Sunset'],['lavender','Lavender'],['mint','Mint'],['studio','Studio'],['rose','Rose']],()=>P.bg,v=>setParam('bg',v));
+   const row=document.createElement('div');row.className='chips';
+   const bi=document.createElement('button');bi.className='chip';bi.textContent='📷 My image';bi.onclick=()=>$('#bgfile').click();row.appendChild(bi);
+   const cl=document.createElement('input');cl.type='color';cl.value=P.bgColor;cl.style.cssText='width:40px;height:34px;border:0;background:none';cl.oninput=()=>{P.bgColor=cl.value;setParam('bg','color');};row.appendChild(cl);
+   p.appendChild(row);
+   slider(p,'bgBlur','Blur amount');slider(p,'bgEdge','Soften edge');
+   resetBtn(p,['bg','bgBlur','bgEdge']);
+ }},
+ {id:'crop',name:'Crop',icon:'✂️',build(p){
+   h3(p,'Shape');chips(p,Object.keys(ASPECT).map(k=>[k,k==='orig'?'Original':k]),()=>G.aspect,v=>{G.aspect=v;G.px=G.py=0;refreshSliders();schedule(3);});
+   const row=document.createElement('div');row.className='chips';
+   [['⟲ Rotate',()=>{G.rot=(G.rot+3)%4;}],['⟳ Rotate',()=>{G.rot=(G.rot+1)%4;}],['⇋ Flip',()=>{G.flip=!G.flip;}]].forEach(([l,f])=>{const b=document.createElement('button');b.className='chip';b.textContent=l;b.onclick=()=>{f();schedule(3);};row.appendChild(b);});
+   p.appendChild(row);
+   const g=(k,l,min,max,step,fmt)=>slider(p,'g_'+k,l,min,max,{step,fmt,get:()=>G[k],set:v=>{G[k]=v;schedule(3);}});
+   g('angle','Straighten',-30,30,.5,v=>v+'°');g('zoom','Zoom',1,3,.01,v=>v.toFixed(2)+'×');g('px','Move left / right',-1,1,.01,v=>'');g('py','Move up / down',-1,1,.01,v=>'');
+   resetBtn(p,[],()=>{G={...G0};switchTab('crop',true);schedule(3);});
+ }},
+ {id:'text',name:'Text',icon:'Aa',build(p){
+   const inp=document.createElement('input');inp.type='text';inp.placeholder='Type something…';inp.id='txtIn';p.appendChild(inp);
+   const add=document.createElement('button');add.className='primary xl';add.textContent='Add text';
+   add.onclick=()=>{const t=inp.value.trim();if(!t)return;overlays.push({type:'text',text:t,x:.5,y:.5,size:.08,rot:0,color:'#ffffff',font:'sans',bold:true,shadow:true});sel=overlays.length-1;inp.value='';syncSel();schedule(3);};
+   p.appendChild(add);
+   p.appendChild(selControls(true));
+ }},
+ {id:'stickers',name:'Stickers',icon:'🌸',build(p){
+   const g=document.createElement('div');g.className='emoji';
+   '✨💖🎀🌸⭐🦋💋🔥💫🌹🌷🍓🍒☁️🌈💕😍🥰😘😎🤍🖤💎👑🧿🌙☀️🍀🌻🪩🎉'.match(/\p{Extended_Pictographic}(️)?(‍\p{Extended_Pictographic}️?)*/gu).forEach(e=>{
+     const b=document.createElement('button');b.textContent=e;b.onclick=()=>{overlays.push({type:'sticker',text:e,x:.5,y:.5,size:.16,rot:0});sel=overlays.length-1;syncSel();schedule(3);};g.appendChild(b);
+   });
+   p.appendChild(g);p.appendChild(selControls(false));
+ }},
+];
+const thumbCanvases={};
+function buildThumbs(){
+  if(!pipe)return;
+  const tw=96,th=Math.round(96*pipe.H/pipe.W),c=document.createElement('canvas');c.width=tw;c.height=th;
+  c.getContext('2d').drawImage(pixCanvas||img,0,0,tw,th);
+  const base=c.getContext('2d').getImageData(0,0,tw,th).data;
+  for(const k of Object.keys(FILTERS)){
+    const o=document.createElement('canvas');o.width=tw;o.height=th;
+    const A=makeAdjust({...DEF,filter:k,filterAmt:100});
+    const d=A?adjustPass(base,tw,th,A):base;
+    o.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(d),tw,th),0,0);
+    thumbCanvases[k]=o;
+  }
+}
+function selControls(isText){
+  const d=document.createElement('div');d.id='selBox';
+  d.appendChild(Object.assign(document.createElement('h3'),{textContent:'Selected'}));
+  const none=document.createElement('div');none.className='hint';none.id='selNone';none.textContent='Tap an item on the photo to select it, drag to move.';d.appendChild(none);
+  const box=document.createElement('div');box.id='selCtl';box.hidden=true;d.appendChild(box);
+  const so=(k)=>({get:()=>sel>=0?overlays[sel][k]*(k==='size'?100:1):0,set:v=>{if(sel>=0){overlays[sel][k]=k==='size'?v/100:v;schedule(3);}}});
+  slider(box,'o_size','Size',2,60,so('size'));slider(box,'o_rot','Rotate',-180,180,{...so('rot'),fmt:v=>v+'°'});
+  if(isText){
+    const r=document.createElement('div');r.className='row';
+    const col=document.createElement('input');col.type='color';col.value='#ffffff';col.style.cssText='width:44px;height:40px;border:0;background:none';
+    col.oninput=()=>{if(sel>=0&&overlays[sel].type==='text'){overlays[sel].color=col.value;schedule(3);}};col.id='selColor';
+    const fs=document.createElement('select');[['sans','Clean'],['serif','Elegant'],['script','Script'],['mono','Mono']].forEach(([v,l])=>fs.appendChild(new Option(l,v)));
+    fs.onchange=()=>{if(sel>=0){overlays[sel].font=fs.value;schedule(3);}};fs.id='selFont';
+    r.appendChild(col);r.appendChild(fs);box.appendChild(r);
+  }
+  const del=document.createElement('button');del.className='reset';del.textContent='Delete selected';del.onclick=()=>{if(sel>=0){overlays.splice(sel,1);sel=-1;syncSel();schedule(3);}};box.appendChild(del);
+  return d;
+}
+function syncSel(){
+  const box=$('#selCtl'),none=$('#selNone');if(!box)return;
+  box.hidden=sel<0;none.hidden=sel>=0;
+  if(sel>=0){
+    ['o_size','o_rot'].forEach(k=>sliders[k]&&sliders[k].forEach(s=>{s.inp.value=s.get();s.upd();}));
+    const o=overlays[sel];const c=$('#selColor'),f=$('#selFont');if(c&&o.type==='text')c.value=o.color;if(f&&o.type==='text')f.value=o.font;
+  }
+}
+function switchTab(id,force){
+  if(id===curTab&&!force&&panel.childElementCount)return;
+  curTab=id;
+  for(const k in sliders)delete sliders[k];
+  panel.innerHTML='';panel.scrollTop=0;
+  TABS.find(t=>t.id===id).build(panel);
+  tabsEl.querySelectorAll('button').forEach(b=>b.classList.toggle('on',b.dataset.id===id));
+  if(id==='text'||id==='stickers')syncSel();
+  if(pipe)schedule(3);
+}
+TABS.forEach(t=>{const b=document.createElement('button');b.dataset.id=t.id;b.innerHTML=`<i>${t.icon}</i>${t.name}`;b.onclick=()=>switchTab(t.id);tabsEl.appendChild(b);});
+
+/* ============ buttons ============ */
+const fileIn=$('#file');
+$('#btnOpen').onclick=$('#btnOpen2').onclick=()=>fileIn.click();
+fileIn.onchange=()=>{const f=fileIn.files[0];fileIn.value='';openFile(f);};
+$('#bgfile').onchange=async e=>{
+  const f=e.target.files[0];e.target.value='';if(!f)return;
+  const u=URL.createObjectURL(f),im=new Image();im.src=u;await im.decode();bgImg=im;
+  if(pipe){pipe.cache.bgKey=null;}
+  setParam('bg','image');
+};
+const bb=$('#btnBefore');
+const holdOn=e=>{e.preventDefault();if(!pipe)return;showOrig=true;bb.classList.add('on');draw();};
+const holdOff=()=>{if(!showOrig)return;showOrig=false;bb.classList.remove('on');draw();};
+bb.addEventListener('pointerdown',holdOn);['pointerup','pointerleave','pointercancel'].forEach(ev=>bb.addEventListener(ev,holdOff));
+bb.addEventListener('contextmenu',e=>e.preventDefault());
+// drag & drop (desktop)
+addEventListener('dragover',e=>e.preventDefault());
+addEventListener('drop',e=>{e.preventDefault();const f=e.dataTransfer.files[0];if(f&&f.type.startsWith('image/'))openFile(f);});
+
+/* ============ export ============ */
+let outBlob=null,outName='glow.jpg';
+$('#btnSave').onclick=async()=>{
+  if(!img)return;
+  busy(true,'Rendering full-size photo…');await nextFrame();
+  try{
+    const nw=img.naturalWidth||img.width,nh=img.naturalHeight||img.height;
+    const sc=Math.min(1,3200/Math.max(nw,nh)),W=Math.round(nw*sc),H=Math.round(nh*sc);
+    let ep;
+    if(W===pipe.W&&H===pipe.H)ep=pipe;else ep=new Pipe(W,H,det,img);
+    await nextFrame();
+    const s1=ep.stage1(P,bgImg);await nextFrame();
+    const s2=ep.stage2(s1,P);await nextFrame();
+    const s3=ep.stage3(s2,P);
+    const pc=document.createElement('canvas');pc.width=W;pc.height=H;
+    pc.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(s3),W,H),0,0);
+    const out=document.createElement('canvas');
+    renderFinal(out,pc,G,overlays,false);
+    outBlob=await new Promise(r=>out.toBlob(r,'image/jpeg',.95));
+    outName='glow-'+Date.now()+'.jpg';
+    $('#sheetImg').src=URL.createObjectURL(outBlob);
+    $('#sheet').hidden=false;
+    if(ep!==pipe){ep.cache={};}
+  }catch(e){console.error(e);toast('Could not save – try again');}
+  busy(false);
+};
+$('#btnClose').onclick=()=>{$('#sheet').hidden=true;};
+$('#btnShare').onclick=async()=>{
+  if(!outBlob)return;
+  const file=new File([outBlob],outName,{type:'image/jpeg'});
+  try{
+    if(navigator.canShare&&navigator.canShare({files:[file]})){await navigator.share({files:[file]});return;}
+  }catch(e){if(e.name==='AbortError')return;}
+  download();
+};
+function download(){const a=document.createElement('a');a.href=URL.createObjectURL(outBlob);a.download=outName;document.body.appendChild(a);a.click();a.remove();}
+$('#btnDl').onclick=download;
+
+/* ============ boot ============ */
+switchTab('beauty',true);
+loadModels();
+if('serviceWorker'in navigator&&(location.hostname!=='localhost'||location.search.includes('sw')))addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
+window.__glow={setImage,get P(){return P},setParam,get det(){return det},get pipe(){return pipe},draw,switchTab};
+window.__loadURL=async u=>{const im=new Image();im.src=u;await im.decode();await setImage(im);};
