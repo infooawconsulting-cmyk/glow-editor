@@ -13,12 +13,25 @@
 <link rel="icon" href="icons/icon-192.png">
 <title>Glow – photo editor</title>
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="tools.css">
 </head>
 <body>
-<div id="app">
+<div id="home">
+  <div class="hh"><h1>Glow</h1><i id="homeVer"></i></div>
+  <p class="sub">Your free toolkit. Works offline, nothing leaves your phone.</p>
+  <div id="homeGrid"></div>
+  <div class="hfoot"><button id="homeBackup">Back up my data</button><button id="homeRestore">Restore backup</button></div>
+  <input type="file" id="restoreFile" accept="application/json" hidden>
+</div>
+<div id="toolview" hidden>
+  <div class="th"><button id="toolBack">‹ Home</button><b id="toolTitle"></b></div>
+  <div id="toolBody"></div>
+</div>
+<div id="app" hidden>
   <header>
     <div class="logo">Glow<span>✦</span><i id="ver"></i></div>
     <div class="hbtns">
+      <button id="btnHome" class="ghost" aria-label="Home">⌂</button>
       <button id="btnOpen" class="ghost">Photo</button>
       <button id="btnBefore" class="ghost" disabled>Hold: before</button>
       <button id="btnSave" class="primary" disabled>Save</button>
@@ -57,5 +70,6 @@
 <div id="toast"></div>
 
 <script type="module" src="app.js"></script>
+<script type="module" src="shell.js"></script>
 </body>
 </html>

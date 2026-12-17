@@ -1,6 +1,6 @@
 const V='glow-v2';
-const CORE=['./','index.html','style.css','app.js','engine.js','manifest.json','icons/icon-180.png','icons/icon-192.png','icons/icon-512.png','lib/vision_bundle.mjs'];
-const BIG=['lib/vision_wasm_internal.js','lib/vision_wasm_internal.wasm','lib/vision_wasm_module_internal.js','lib/vision_wasm_module_internal.wasm','models/face_landmarker.task','models/selfie_multiclass.tflite','models/pose_landmarker_lite.task'];
+const CORE=['./','index.html','style.css','app.js','engine.js','manifest.json','tools.css','shell.js','store.js','tools/bestshot.js','tools/wardrobe.js','icons/icon-180.png','icons/icon-192.png','icons/icon-512.png','lib/vision_bundle.mjs'];
+const BIG=['lib/vision_wasm_internal.js','lib/vision_wasm_internal.wasm','lib/vision_wasm_module_internal.js','lib/vision_wasm_module_internal.wasm','models/face_landmarker.task','models/selfie_multiclass.tflite','models/pose_landmarker_lite.task','models/interactive_segmentation.task'];
 self.addEventListener('install',e=>{
   e.waitUntil((async()=>{
     const c=await caches.open(V);

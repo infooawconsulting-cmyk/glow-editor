@@ -436,11 +436,12 @@ switchTab('beauty',true);
 loadModels();
 if('serviceWorker'in navigator&&(location.hostname!=='localhost'||location.search.includes('sw')))addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
 window.__glow={setImage,get P(){return P},setParam,get det(){return det},get pipe(){return pipe},draw,switchTab};
+window.GlowAPI={openImage:async im=>{await setImage(im);},openFile};
 window.__loadURL=async u=>{const im=new Image();im.src=u;await im.decode();await setImage(im);};
 
 /* ============ version + self-update ============ */
-const BUILD='v11';
-$('#ver').textContent=BUILD;
+const BUILD='v12';
+$('#ver').textContent=BUILD;const hv=document.getElementById('homeVer');if(hv)hv.textContent=BUILD;
 fetch('version.json?'+Date.now(),{cache:'no-store'}).then(r=>r.json()).then(async v=>{
   if(v.build&&v.build!==BUILD&&!sessionStorage.getItem('glowReloaded')){
     sessionStorage.setItem('glowReloaded','1');
