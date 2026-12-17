@@ -440,7 +440,7 @@ window.GlowAPI={openImage:async im=>{await setImage(im);},openFile};
 window.__loadURL=async u=>{const im=new Image();im.src=u;await im.decode();await setImage(im);};
 
 /* ============ version + self-update ============ */
-const BUILD='v12';
+const BUILD='v13';
 $('#ver').textContent=BUILD;const hv=document.getElementById('homeVer');if(hv)hv.textContent=BUILD;
 fetch('version.json?'+Date.now(),{cache:'no-store'}).then(r=>r.json()).then(async v=>{
   if(v.build&&v.build!==BUILD&&!sessionStorage.getItem('glowReloaded')){

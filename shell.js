@@ -5,10 +5,10 @@ const TOOLS=[
   {id:'edit',icon:'✨',name:'Photo editor',desc:'Retouch, makeup, filters, backgrounds',kind:'editor'},
   {id:'bestshot',icon:'📸',name:'Best shot',desc:'Pick your best photo from many',load:()=>import('./tools/bestshot.js')},
   {id:'wardrobe',icon:'👗',name:'Wardrobe',desc:'Cut out clothes, build & plan outfits',load:()=>import('./tools/wardrobe.js')},
-  {id:'grid',icon:'🧩',name:'Grid planner',desc:'Preview your Instagram grid',soon:true},
-  {id:'pose',icon:'🕺',name:'Pose copy',desc:'Match a pose with a live overlay',soon:true},
-  {id:'diary',icon:'🌿',name:'Skin diary',desc:'Daily selfies & products log',soon:true},
-  {id:'colours',icon:'🎨',name:'Colour guide',desc:'Colours that suit you',soon:true},
+  {id:'grid',icon:'🧩',name:'Grid planner',desc:'Preview your Instagram grid',load:()=>import('./tools/grid.js')},
+  {id:'pose',icon:'🕺',name:'Pose copy',desc:'Match a pose with a live overlay',load:()=>import('./tools/pose.js')},
+  {id:'diary',icon:'🌿',name:'Skin diary',desc:'Daily selfies & products log',load:()=>import('./tools/diary.js')},
+  {id:'colours',icon:'🎨',name:'Colour guide',desc:'Colours that suit you',load:()=>import('./tools/colours.js')},
 ];
 const home=$('#home'),appEl=$('#app'),tv=$('#toolview'),tb=$('#toolBody'),tt=$('#toolTitle');
 let cur=null;
