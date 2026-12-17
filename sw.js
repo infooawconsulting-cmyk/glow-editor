@@ -5,7 +5,7 @@ self.addEventListener('install',e=>{
   e.waitUntil((async()=>{
     const c=await caches.open(V);
     await c.addAll(CORE);
-    await Promise.all(BIG.map(u=>c.add(u).catch(()=>{})));
+    await Promise.all(BIG.map(async u=>{try{if(!(await c.match(u)))await c.add(u);}catch(e){}})); // only fetch big files we don't already have
     self.skipWaiting();
   })());
 });
