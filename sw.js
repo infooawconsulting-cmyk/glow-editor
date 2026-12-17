@@ -28,8 +28,9 @@ self.addEventListener('fetch',e=>{
     // app files: network first so updates arrive automatically, cache when offline
     try{
       const res=await fetch(r,{cache:'no-cache'});
-      if(res.ok)c.put(r,res.clone());
-      return res;
+      if(res.ok){c.put(r,res.clone());return res;}
+      const old=await c.match(r,{ignoreSearch:true})||(r.mode==='navigate'&&await c.match('index.html'));
+      return old||res; // link gone / server error: keep using the saved copy
     }catch(err){
       const hit=await c.match(r,{ignoreSearch:true})||(r.mode==='navigate'&&await c.match('index.html'));
       return hit||Response.error();
