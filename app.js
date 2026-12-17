@@ -86,14 +86,36 @@ async function openFile(file){
   }catch(e){console.error(e);toast('Could not open that photo');}
   busy(false);
 }
+/** copy of an image/canvas turned q quarter-turns clockwise, optionally capped to maxLong px */
+function rotCanvas(src,q,maxLong){
+  const w=src.naturalWidth||src.width,h=src.naturalHeight||src.height;
+  const s=maxLong?Math.min(1,maxLong/Math.max(w,h)):1,sw=Math.round(w*s),sh=Math.round(h*s);
+  const c=document.createElement('canvas');c.width=q%2?sh:sw;c.height=q%2?sw:sh;
+  const x=c.getContext('2d');x.imageSmoothingQuality='high';x.translate(c.width/2,c.height/2);x.rotate(q*Math.PI/2);x.drawImage(src,-sw/2,-sh/2,sw,sh);
+  return c;
+}
 async function setImage(im){
+  busy(true,models?'Finding face & body…':'Loading beauty models…');await nextFrame();
+  const dc=rotCanvas(im,0,1280);
+  det=await detect(dc);
+  let fixed=0;
+  // quarter-turns (clockwise) needed so the forehead points up, from the face mesh itself
+  const turnsFor=f=>{const v={x:f[10].x-f[152].x,y:f[10].y-f[152].y};const th=Math.atan2(v.x,-v.y)*180/Math.PI;return((Math.round(-th/90)%4)+4)%4;};
+  if(modelsPromise){
+    if(det.face){
+      const q=turnsFor(det.face);
+      if(q){const d2=await detect(rotCanvas(dc,q));if(d2.face){det=d2;fixed=q;}}
+    }else{ // face not found: maybe sideways / upside down, try the other orientations
+      for(const q of [1,3,2]){
+        const d2=await detect(rotCanvas(dc,q));
+        if(d2.face){const q2=turnsFor(d2.face);det=d2;fixed=q;if(q2){const d3=await detect(rotCanvas(rotCanvas(dc,q),q2));if(d3.face){det=d3;fixed=(q+q2)%4;}}break;}
+      }
+    }
+    if(fixed)im=rotCanvas(im,fixed,4096);
+  }
   img=im;
   const nw=im.naturalWidth||im.width,nh=im.naturalHeight||im.height;
   const sc=Math.min(1,1100/Math.max(nw,nh)),W=Math.round(nw*sc),H=Math.round(nh*sc);
-  busy(true,models?'Finding face & body…':'Loading beauty models…');await nextFrame();
-  const dc=document.createElement('canvas');const ds=Math.min(1,1280/Math.max(nw,nh));
-  dc.width=Math.round(nw*ds);dc.height=Math.round(nh*ds);dc.getContext('2d').drawImage(im,0,0,dc.width,dc.height);
-  det=await detect(dc);
   busy(true,'Preparing…');await nextFrame();
   pipe=new Pipe(W,H,det,im);
   pixCanvas=document.createElement('canvas');pixCanvas.width=W;pixCanvas.height=H;
@@ -103,6 +125,7 @@ async function setImage(im){
   buildThumbs();switchTab(curTab,true);
   draw();busy(false);
   const notes=[];
+  if(fixed)notes.push('Straightened your photo');
   if(!det.face)notes.push('No face found – face tools are off for this photo');
   else if(!det.pose)notes.push('Body not in frame – body tools are off');
   if(notes.length)toast(notes.join('. '),4200);
