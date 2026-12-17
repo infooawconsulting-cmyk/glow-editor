@@ -79,3 +79,4 @@ input[type=text],select{font:inherit;padding:10px 12px;border:1px solid var(--li
 #toast{position:fixed;left:50%;bottom:calc(150px + var(--safe-b));transform:translateX(-50%) translateY(20px);background:var(--ink);color:#fff;padding:10px 16px;border-radius:20px;font-size:13px;opacity:0;pointer-events:none;transition:.25s;z-index:30;max-width:88%;text-align:center}
 #toast.show{opacity:1;transform:translateX(-50%)}
 [hidden]{display:none!important}
+.logo i{font-style:normal;font-size:10px;font-weight:700;margin-left:6px;-webkit-text-fill-color:#b9a0a6;color:#b9a0a6}

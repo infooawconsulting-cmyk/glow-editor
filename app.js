@@ -436,3 +436,14 @@ loadModels();
 if('serviceWorker'in navigator&&(location.hostname!=='localhost'||location.search.includes('sw')))addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
 window.__glow={setImage,get P(){return P},setParam,get det(){return det},get pipe(){return pipe},draw,switchTab};
 window.__loadURL=async u=>{const im=new Image();im.src=u;await im.decode();await setImage(im);};
+
+/* ============ version + self-update ============ */
+const BUILD='v9';
+$('#ver').textContent=BUILD;
+fetch('version.json?'+Date.now(),{cache:'no-store'}).then(r=>r.json()).then(async v=>{
+  if(v.build&&v.build!==BUILD&&!sessionStorage.getItem('glowReloaded')){
+    sessionStorage.setItem('glowReloaded','1');
+    try{for(const r of await navigator.serviceWorker.getRegistrations())await r.unregister();for(const k of await caches.keys())await caches.delete(k);}catch(e){}
+    location.reload();
+  }
+}).catch(()=>{});
