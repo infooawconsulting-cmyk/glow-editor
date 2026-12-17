@@ -12,7 +12,7 @@ const DEF={
   filter:'none',filterAmt:100,
   bg:'none',bgColor:'#ffffff',bgBlur:75,bgEdge:30,
 };
-const MW={smooth:1.35,tone:.95,glow:1.05,slim:1.15,eyeBig:.35,nose:.4,lipFull:.4,waist:.95,hips:.85,legs:.65,eyeBright:.85,teeth:.5};
+const MW={smooth:.6,tone:.4,glow:.45,slim:0,eyeBig:0,nose:0,lipFull:0,waist:.95,hips:.85,legs:.65,eyeBright:.35,teeth:.25};
 let P={...DEF};
 const G0={rot:0,flip:false,angle:0,aspect:'orig',zoom:1,px:0,py:0};
 let G={...G0};
@@ -254,7 +254,7 @@ function resetBtn(parent,keys,fn){const b=document.createElement('button');b.cla
 const TABS=[
  {id:'beauty',name:'Beauty',icon:'✨',build(p){
    const m=slider(p,'master','Beauty',0,100,{cls:'master',set:v=>{P.master=v;for(const k in MW){P[k]=Math.min(100,Math.round(v*MW[k]));}refreshSliders();schedule(0);}});
-   const hint=document.createElement('div');hint.className='hint';hint.textContent='One slider for the whole look. Fine-tune below.';p.appendChild(hint);
+   const hint=document.createElement('div');hint.className='hint';hint.textContent='One slider for the whole look. Skin + body. Face reshaping is under “Face” (off by default).';p.appendChild(hint);
    h3(p,'Skin');slider(p,'smooth','Smooth skin');slider(p,'tone','Even tone');slider(p,'glow','Glow');
    h3(p,'Face');slider(p,'slim','Slim face');slider(p,'eyeBig','Bigger eyes');slider(p,'nose','Slim nose');slider(p,'lipFull','Fuller lips');
    h3(p,'Details');slider(p,'eyeBright','Brighten eyes');slider(p,'teeth','Whiten teeth');
