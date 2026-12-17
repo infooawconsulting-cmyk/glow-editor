@@ -326,6 +326,7 @@ export class Pipe{
     const F=this.F,ops=[];if(!F)return ops;
     const fw=dist(F[234],F[454]);
     const A=F[10],B=F[152];let ux=B.x-A.x,uy=B.y-A.y;const l=Math.hypot(ux,uy)||1;ux/=l;uy/=l;const nx=-uy,ny=ux;
+    if(Math.abs(Math.atan2(-ux,uy)*180/Math.PI)>55)return ops; // face not upright / map unreliable: no reshaping
     const slim=P.slim/100,eyeBig=P.eyeBig/100,nose=P.nose/100,lip=P.lipFull/100;
     if(slim>0){
       const pts=[[93,.5],[132,.8],[58,1],[172,1],[136,.85],[150,.55],[149,.35],[323,.5],[361,.8],[288,1],[397,1],[365,.85],[379,.55],[378,.35]];
@@ -337,18 +338,18 @@ export class Pipe{
     }
     if(eyeBig>0)for(const [o,i] of [[33,133],[263,362]]){
       const c=mid(F[o],F[i]),ew=dist(F[o],F[i]);
-      ops.push({t:'b',x:c.x,y:c.y,r:ew*1.35,s:.18*eyeBig});
+      ops.push({t:'b',x:c.x,y:c.y,r:ew*1.35,s:.11*eyeBig});
     }
     if(nose>0){
       const m=mid(F[129],F[358]),nw=dist(F[129],F[358]);
       for(const k of [129,358]){
         const p=F[k];let dx=m.x-p.x,dy=m.y-p.y;const d=Math.hypot(dx,dy)||1;dx/=d;dy/=d;
-        ops.push({t:'p',x:p.x,y:p.y,r:nw*.85,dx:dx*nw*.1*nose,dy:dy*nw*.1*nose});
+        ops.push({t:'p',x:p.x,y:p.y,r:nw*.85,dx:dx*nw*.08*nose,dy:dy*nw*.08*nose});
       }
     }
     if(lip>0){
       const c={x:(F[0].x+F[17].x+F[61].x+F[291].x)/4,y:(F[0].y+F[17].y+F[61].y+F[291].y)/4},lw=dist(F[61],F[291]);
-      ops.push({t:'b',x:c.x,y:c.y,r:lw*.85,s:.26*lip});
+      ops.push({t:'b',x:c.x,y:c.y,r:lw*.85,s:.17*lip});
     }
     return ops;
   }

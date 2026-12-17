@@ -12,7 +12,7 @@ const DEF={
   filter:'none',filterAmt:100,
   bg:'none',bgColor:'#ffffff',bgBlur:75,bgEdge:30,
 };
-const MW={smooth:1.35,tone:.95,glow:1.05,slim:1.15,eyeBig:.65,nose:.65,lipFull:.75,waist:.95,hips:.85,legs:.65,eyeBright:.85,teeth:.5};
+const MW={smooth:1.35,tone:.95,glow:1.05,slim:1.15,eyeBig:.35,nose:.4,lipFull:.4,waist:.95,hips:.85,legs:.65,eyeBright:.85,teeth:.5};
 let P={...DEF};
 const G0={rot:0,flip:false,angle:0,aspect:'orig',zoom:1,px:0,py:0};
 let G={...G0};
