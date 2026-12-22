@@ -21,7 +21,8 @@ button:disabled{opacity:.4;pointer-events:none}
 .link{color:var(--mute);padding:10px;width:100%}
 #btnBefore.on{background:var(--ink);color:#fff}
 
-#stage{flex:1;min-height:0;position:relative;display:flex;align-items:center;justify-content:center;padding:4px 10px}
+#stage{flex:1;min-height:0;position:relative;display:flex;align-items:center;justify-content:center;padding:4px 10px;overflow:hidden;touch-action:none}
+#zoomBtn{position:absolute;right:14px;bottom:10px;z-index:4;background:rgba(59,42,49,.78);color:#fff;font-weight:700;font-size:13px;padding:8px 13px;border-radius:18px}
 #view{max-width:100%;max-height:100%;border-radius:14px;box-shadow:0 8px 30px rgba(120,60,70,.18);touch-action:none;background:#fff}
 #empty{text-align:center;padding:20px;max-width:340px}
 #empty .big{font-size:54px;background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent}

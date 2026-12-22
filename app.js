@@ -191,7 +191,7 @@ async function setImage(im){
   $('#empty').hidden=true;view.hidden=false;
   $('#btnSave').disabled=false;$('#btnBefore').disabled=false;
   buildThumbs();switchTab(curTab,true);
-  draw();busy(false);
+  draw();resetZoom();busy(false);
   const notes=[];
   if(fixed)notes.push('Straightened your photo');
   if(!det.face)notes.push('No face found – face tools are off for this photo');
@@ -210,7 +210,9 @@ function draw(){
   const W=pipe.W,H=pipe.H;
   const buf=showOrig?pipe.src:bufs[2];
   pixCanvas.getContext('2d').putImageData(new ImageData(buf,W,H),0,0);
+  const was=view.width/view.height;
   renderFinal(view,pixCanvas,G,showOrig?[]:overlays,true);
+  if(Math.abs(view.width/view.height-was)>.01)resetZoom();else applyZoom();
 }
 function setParam(k,v){P[k]=v;schedule(STAGE[k]??0);}
 
@@ -273,7 +275,7 @@ function hitTest(nx,ny){
 /* drag overlays */
 let drag=null;
 view.addEventListener('pointerdown',e=>{
-  if(curTab!=='text'&&curTab!=='stickers')return;
+  if(!e.isPrimary||(curTab!=='text'&&curTab!=='stickers'))return;
   const r=view.getBoundingClientRect(),nx=(e.clientX-r.left)/r.width,ny=(e.clientY-r.top)/r.height;
   const i=hitTest(nx,ny);sel=i;
   if(i>=0){drag={dx:overlays[i].x-nx,dy:overlays[i].y-ny};view.setPointerCapture(e.pointerId);}
@@ -287,6 +289,58 @@ view.addEventListener('pointermove',e=>{
 });
 const endDrag=()=>{drag=null;};
 view.addEventListener('pointerup',endDrag);view.addEventListener('pointercancel',endDrag);
+
+/* pinch / double-tap zoom: only changes how the photo is shown, never what is saved */
+const stageEl=$("#stage"),zoomBtn=$("#zoomBtn");
+const Z={s:1,x:0,y:0},ZMAX=6,pts=new Map();
+let pinch=null,tap=null,lastTap=null;
+function applyZoom(){
+  const mx=Math.max(0,(view.offsetWidth*Z.s-stageEl.clientWidth)/2),my=Math.max(0,(view.offsetHeight*Z.s-stageEl.clientHeight)/2);
+  Z.x=clamp(Z.x,-mx,mx);Z.y=clamp(Z.y,-my,my);
+  view.style.transform=Z.s>1?"translate("+Z.x+"px,"+Z.y+"px) scale("+Z.s+")":"";
+  zoomBtn.hidden=Z.s<=1;zoomBtn.textContent=Z.s.toFixed(1)+"× ✕";
+}
+function resetZoom(){Z.s=1;Z.x=Z.y=0;pinch=tap=lastTap=null;applyZoom();}
+/* screen position measured from the middle of the stage */
+const fromMid=(x,y)=>{const r=stageEl.getBoundingClientRect();return{x:x-r.left-r.width/2,y:y-r.top-r.height/2};};
+/* change zoom while the photo point under "from" stays under "to" */
+function zoomTo(s,from,to=from){
+  s=clamp(s,1,ZMAX);
+  Z.x=to.x-(from.x-Z.x)*s/Z.s;Z.y=to.y-(from.y-Z.y)*s/Z.s;Z.s=s;
+  if(s<1.02){Z.s=1;Z.x=Z.y=0;}
+  applyZoom();
+}
+const twoFingers=()=>{const[a,b]=[...pts.values()];return{d:Math.hypot(a.x-b.x,a.y-b.y)||1,c:fromMid((a.x+b.x)/2,(a.y+b.y)/2)};};
+stageEl.addEventListener("pointerdown",e=>{
+  if(!pipe||view.hidden||e.target===zoomBtn)return;
+  if(e.isPrimary)pts.clear(); // a lifted finger can get lost if iOS takes over a gesture
+  pts.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(pts.size===1)tap={x:e.clientX,y:e.clientY,t:e.timeStamp,ok:!drag};
+  else{tap=lastTap=null;drag=null;pinch=pts.size===2?twoFingers():null;}
+  if(!drag)try{stageEl.setPointerCapture(e.pointerId);}catch(_){}
+});
+stageEl.addEventListener("pointermove",e=>{
+  const p=pts.get(e.pointerId);if(!p)return;
+  const dx=e.clientX-p.x,dy=e.clientY-p.y;p.x=e.clientX;p.y=e.clientY;
+  if(tap&&Math.hypot(e.clientX-tap.x,e.clientY-tap.y)>10)tap.ok=false;
+  if(pts.size===2&&pinch){const n=twoFingers();zoomTo(Z.s*n.d/pinch.d,pinch.c,n.c);pinch=n;}
+  else if(pts.size===1&&!drag&&Z.s>1){Z.x+=dx;Z.y+=dy;applyZoom();}
+});
+const lift=e=>{
+  if(!pts.delete(e.pointerId))return;
+  pinch=null;
+  if(e.type==="pointerup"&&!pts.size&&tap&&tap.ok&&e.timeStamp-tap.t<300){
+    if(lastTap&&e.timeStamp-lastTap.t<350&&Math.hypot(e.clientX-lastTap.x,e.clientY-lastTap.y)<40){
+      lastTap=null;
+      if(Z.s>1)resetZoom();else zoomTo(2.5,fromMid(e.clientX,e.clientY));
+    }else lastTap={x:e.clientX,y:e.clientY,t:e.timeStamp};
+  }
+};
+stageEl.addEventListener("pointerup",lift);stageEl.addEventListener("pointercancel",lift);
+stageEl.addEventListener("wheel",e=>{if(!pipe)return;e.preventDefault();zoomTo(Z.s*Math.exp(-e.deltaY*.002),fromMid(e.clientX,e.clientY));},{passive:false});
+["gesturestart","gesturechange"].forEach(ev=>stageEl.addEventListener(ev,e=>e.preventDefault()));
+zoomBtn.addEventListener("click",resetZoom);
+addEventListener("resize",applyZoom);
 
 /* ============ UI building ============ */
 const panel=$('#panel'),tabsEl=$('#tabs');
@@ -509,7 +563,7 @@ window.GlowAPI={openImage:async im=>{await setImage(im);},openFile};
 window.__loadURL=async u=>{const im=new Image();im.src=u;await im.decode();await setImage(im);};
 
 /* ============ version + self-update ============ */
-const BUILD='v15';
+const BUILD='v16';
 $('#ver').textContent=BUILD;const hv=document.getElementById('homeVer');if(hv)hv.textContent=BUILD;
 fetch('version.json?'+Date.now(),{cache:'no-store'}).then(r=>r.json()).then(async v=>{
   if(v.build&&v.build!==BUILD&&!sessionStorage.getItem('glowReloaded')){
