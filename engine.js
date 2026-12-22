@@ -102,6 +102,35 @@ export class Pipe{
   low(){return this.cache.low||(this.cache.low=blur(this.src,this.W,this.H,this.long*.0055,4,3,2))}
   lowBig(){return this.cache.lowBig||(this.cache.lowBig=blur(this.src,this.W,this.H,this.long*.016,4,3,2))}
 
+  /* face width in px (falls back to a typical selfie) – effect radii scale with the face, not the photo */
+  get faceW(){return this.F?dist(this.F[234],this.F[454]):this.long*.4}
+
+  /** Blur that only averages skin pixels, so walls and hair can't bleach the face. Built small, sampled bilinearly. */
+  skinAvg(radius,skin){
+    const key='sa'+Math.round(radius);if(this.cache[key])return this.cache[key];
+    const {W,H,src}=this,f=Math.max(1,Math.floor(radius/5)),w=Math.ceil(W/f),h=Math.ceil(H/f);
+    const a=new Float32Array(w*h*4),b=new Float32Array(w*h*4);
+    for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+      const i=y*W+x,j=i*4,k=((y/f|0)*w+(x/f|0))*4,s=skin[i]/255+.001;
+      a[k]+=src[j]*s;a[k+1]+=src[j+1]*s;a[k+2]+=src[j+2]*s;a[k+3]+=s;
+    }
+    const r=Math.max(1,Math.round(radius/f));
+    for(let n=0;n<2;n++){boxH(a,b,w,h,r,4,4);boxV(b,a,w,h,r,4,4);}
+    for(let k=0;k<a.length;k+=4){const s=a[k+3]||1;a[k]/=s;a[k+1]/=s;a[k+2]/=s;}
+    // expand back to full size once; every slider move after that is just a lookup
+    const out=new Uint8ClampedArray(W*H*4);
+    for(let y=0;y<H;y++){
+      let fy=(y+.5)/f-.5;fy=fy<0?0:fy>h-1?h-1:fy;const y0=fy|0,y1=y0<h-1?y0+1:y0,wy=fy-y0;
+      for(let x=0;x<W;x++){
+        let fx=(x+.5)/f-.5;fx=fx<0?0:fx>w-1?w-1:fx;const x0=fx|0,x1=x0<w-1?x0+1:x0,wx=fx-x0;
+        const p=(y0*w+x0)*4,q=(y0*w+x1)*4,u=(y1*w+x0)*4,v=(y1*w+x1)*4,j=(y*W+x)*4;
+        for(let c=0;c<3;c++)out[j+c]=(a[p+c]*(1-wx)+a[q+c]*wx)*(1-wy)+(a[u+c]*(1-wx)+a[v+c]*wx)*wy;
+      }
+    }
+    return this.cache[key]=out;
+  }
+  fine(){return this.cache.fine||(this.cache.fine=blur(this.src,this.W,this.H,this.faceW*.006,4,3,2))}
+
   masks(){
     if(this.cache.m)return this.cache.m;
     const {W,H,N,F,det}=this;const M={fw:0};
@@ -167,10 +196,28 @@ export class Pipe{
           const ang=Math.atan2(E.y-S.y,E.x-S.x);
           x.fillStyle='rgb(0,255,0)';x.beginPath();x.ellipse(F[bone].x,F[bone].y+fw*.02,fw*.09,fw*.04,ang,0,Math.PI*2);x.fill();
         }
+        // jawline and nose-side shading (R), softer than the cheek band
+        x.strokeStyle='rgb(150,0,0)';x.lineWidth=fw*.055;
+        for(const jaw of [[132,58,172,136,150,149],[361,288,397,365,379,378]]){x.beginPath();jaw.forEach((k,n)=>{const p=lerpP(F[k],F[1],.04);n?x.lineTo(p.x,p.y):x.moveTo(p.x,p.y);});x.stroke();}
+        x.strokeStyle='rgb(120,0,0)';x.lineWidth=fw*.028;
+        for(const side of [[193,196,198],[417,419,420]]){x.beginPath();side.forEach((k,n)=>n?x.lineTo(F[k].x,F[k].y):x.moveTo(F[k].x,F[k].y));x.stroke();}
+        // small highlights: forehead, chin, cupid's bow, under the brow tail
+        const dot=(p,rx,ry,v)=>{x.fillStyle='rgb(0,'+v+',0)';x.beginPath();x.ellipse(p.x,p.y,rx,ry,0,0,Math.PI*2);x.fill();};
+        dot(lerpP(F[10],F[9],.55),fw*.1,fw*.06,150);dot(lerpP(F[152],F[17],.4),fw*.055,fw*.035,140);dot(lerpP(F[0],F[164],.35),fw*.035,fw*.012,200);
+        for(const k of [70,300])dot(lerpP(F[k],F[k===70?33:263],.35),fw*.04,fw*.018,150);
         // nose bridge highlight (G)
         x.strokeStyle='rgb(0,255,0)';x.lineWidth=fw*.03;x.beginPath();x.moveTo(F[168].x,F[168].y);x.lineTo(F[4].x,F[4].y-fw*.02);x.stroke();
       });
-      M.contour=blurMask(cE[0],W,H,fw*.045,2);
+      const cF=drawMasks(W,H,x=>{ // bronzer (R): cheek hollows up onto the cheek, temples, hairline
+        const soft=(p,rx,ry,ang,v)=>{x.save();x.translate(p.x,p.y);x.rotate(ang);x.scale(rx,ry);const g=x.createRadialGradient(0,0,0,0,0,1);g.addColorStop(0,'rgba(255,0,0,'+v+')');g.addColorStop(.55,'rgba(255,0,0,'+v*.7+')');g.addColorStop(1,'rgba(255,0,0,0)');x.fillStyle=g;x.fillRect(-1,-1,2,2);x.restore();};
+        const roll=Math.atan2(F[454].y-F[234].y,F[454].x-F[234].x);
+        soft(lerpP(F[234],F[50],.66),fw*.27,fw*.16,roll+.42,1);soft(lerpP(F[454],F[280],.66),fw*.27,fw*.16,roll-.42,1);
+        for(const k of [54,284])soft(lerpP(F[k],F[9],.14),fw*.16,fw*.2,roll,.7);
+        soft(lerpP(F[10],F[151],.2),fw*.34,fw*.11,roll,.4);
+        soft(lerpP(F[4],F[1],.5),fw*.07,fw*.05,roll,.45);
+      });
+      M.bronze=cF[0];
+      M.contour=blurMask(cE[0],W,H,fw*.038,2);
       M.hl=blurMask(cE[1],W,H,fw*.03,2);
       // lips = outer - inner
       const lipsRaw=new Uint8ClampedArray(N);
@@ -214,6 +261,11 @@ export class Pipe{
         skin[i]=s;
       }
       M.skin=skin;
+      // eyes, lashes, brows and lips – the areas "definition" crisps up
+      const def=new Uint8ClampedArray(N);
+      const eyeArea=blurMask(cC[1],W,H,rs*2,2);
+      for(let i=0;i<N;i++)def[i]=Math.max(eyeArea[i],M.brows[i],M.lipsFull[i]);
+      M.def=def;
     }else if(rawSkin){
       M.skin=rawSkin;
     }
@@ -226,7 +278,33 @@ export class Pipe{
     const key='pm'+edge;
     if(this.cache[key])return this.cache[key];
     const r=Math.max(1,Math.round(this.long*.0012*(1+edge/12)));
-    return this.cache[key]=blurMask(M.person,this.W,this.H,r,2);
+    return this.cache[key]=blurMask(this.sharpPerson(),this.W,this.H,r,2);
+  }
+
+  /* snap the model's coarse person mask to the real edges in the photo (guided filter), so hair and clothes don't halo */
+  sharpPerson(){
+    if(this.cache.sharp)return this.cache.sharp;
+    const P=this.masks().person,{W,H,src}=this,f=Math.max(1,Math.round(this.long/640)),w=Math.ceil(W/f),h=Math.ceil(H/f),n=w*h;
+    const I=new Float32Array(n),p=new Float32Array(n),c=new Float32Array(n);
+    for(let y=0;y<H;y++)for(let x=0;x<W;x++){const i=y*W+x,j=i*4,k=(y/f|0)*w+(x/f|0);I[k]+=(.299*src[j]+.587*src[j+1]+.114*src[j+2])/255;p[k]+=P[i]/255;c[k]++;}
+    for(let k=0;k<n;k++){I[k]/=c[k];p[k]/=c[k];}
+    const r=Math.max(2,Math.round(Math.max(w,h)*.014)),box=m=>blur(m,w,h,r,1,1,1);
+    const Ip=new Float32Array(n),II=new Float32Array(n);
+    for(let k=0;k<n;k++){Ip[k]=I[k]*p[k];II[k]=I[k]*I[k];}
+    const mI=box(I),mp=box(p),mIp=box(Ip),mII=box(II),a=new Float32Array(n),b=new Float32Array(n);
+    for(let k=0;k<n;k++){a[k]=(mIp[k]-mI[k]*mp[k])/(mII[k]-mI[k]*mI[k]+.0015);b[k]=mp[k]-a[k]*mI[k];}
+    const ma=box(a),mb=box(b),out=new Uint8ClampedArray(W*H);
+    for(let y=0;y<H;y++){
+      let fy=(y+.5)/f-.5;fy=fy<0?0:fy>h-1?h-1:fy;const y0=fy|0,y1=y0<h-1?y0+1:y0,wy=fy-y0;
+      for(let x=0;x<W;x++){
+        let fx=(x+.5)/f-.5;fx=fx<0?0:fx>w-1?w-1:fx;const x0=fx|0,x1=x0<w-1?x0+1:x0,wx=fx-x0;
+        const u=y0*w+x0,v=y0*w+x1,s=y1*w+x0,t=y1*w+x1,i=y*W+x,j=i*4;
+        const A=(ma[u]*(1-wx)+ma[v]*wx)*(1-wy)+(ma[s]*(1-wx)+ma[t]*wx)*wy,B=(mb[u]*(1-wx)+mb[v]*wx)*(1-wy)+(mb[s]*(1-wx)+mb[t]*wx)*wy;
+        const q=A*(.299*src[j]+.587*src[j+1]+.114*src[j+2])/255+B;
+        out[i]=sstep(.2,.8,q)*255;
+      }
+    }
+    return this.cache.sharp=out;
   }
 
   bgBuffer(P,bgImg){
@@ -258,43 +336,52 @@ export class Pipe{
   stage1(P,bgImg){
     const {W,H,N,src}=this;const out=new Uint8ClampedArray(src);
     const sm=P.smooth/100,tn=P.tone/100,gl=P.glow/100,eb=P.eyeBright/100,te=P.teeth/100;
-    const lipA=P.lipA/100,lipG=P.lipGloss/100,blA=P.blushA/100,shA=P.shadowA/100,lnA=P.linerA/100,wg=P.wing/100,brA=P.browA/100,coA=P.contourA/100,hlA=P.hlA/100;
+    const lipA=P.lipA/100,lipG=P.lipGloss/100,blA=P.blushA/100,shA=P.shadowA/100,lnA=P.linerA/100,wg=P.wing/100,brA=P.browA/100,coA=P.contourA/100,hlA=P.hlA/100,bz=P.bronzeA/100,tan=P.tan/100,df=P.define/100;
     const useBg=P.bg!=='none';
-    const anyBeauty=sm>0||tn>0||gl>0,anyFace=eb>0||te>0||lipA>0||lipG>0||blA>0||shA>0||lnA>0||brA>0||coA>0||hlA>0;
+    const anyBeauty=sm>0||tn>0||gl>0||tan>0,anyFace=eb>0||te>0||lipA>0||lipG>0||blA>0||shA>0||lnA>0||brA>0||coA>0||hlA>0||bz>0||df>0;
     if(!anyBeauty&&!anyFace&&!useBg)return out;
     const M=this.masks();
     const skin=anyBeauty?M.skin:null;
-    const low=sm>0&&skin?this.low():null,big=tn>0&&skin?this.lowBig():null;
+    const fw=this.faceW;
+    const fine=(sm>0&&skin)||(df>0&&this.F)?this.fine():null;
+    const wide=sm>0&&skin?this.skinAvg(fw*.03,skin):null,broad=tn>0&&skin?this.skinAvg(fw*.11,skin):null;
     const face=anyFace&&this.F;
     const lc=hex(P.lipColor),bc=hex(P.blushColor),sc=hex(P.shadowColor);
     const lcL=.299*lc[0]+.587*lc[1]+.114*lc[2]+1,bcL=.299*bc[0]+.587*bc[1]+.114*bc[2]+1,scL=.299*sc[0]+.587*sc[1]+.114*sc[2]+1;
     let pm=null,bgb=null,bgAmt=1,bgBlurMode=false;
     if(useBg&&M.person){pm=this.personMask(P.bgEdge);bgb=this.bgBuffer(P,bgImg);if(P.bg==='blur'){bgBlurMode=true;bgAmt=P.bgBlur/100;}}
-    const T2=Math.pow(10+sm*8,2);
+    const T2=Math.pow(11+sm*9,2);
     for(let i=0,j=0;i<N;i++,j+=4){
       let r=src[j],g=src[j+1],b=src[j+2];
       if(skin){
         const s=skin[i];
         if(s){
           const k0=s/255;
-          if(low){
-            const lr=low[j],lg=low[j+1],lb=low[j+2];
-            const d=(Math.abs(r-lr)+Math.abs(g-lg)+Math.abs(b-lb))*.3333;
-            const k=k0*sm*.92/(1+d*d/T2);
-            r+=(lr-r)*k;g+=(lg-g)*k;b+=(lb-b)*k;
+          if(wide){ // smooth blotches and blemishes (mid frequencies); pores stay, so skin keeps its texture
+            const mr=fine[j]-wide[j],mg=fine[j+1]-wide[j+1],mb=fine[j+2]-wide[j+2],d=(Math.abs(mr)+Math.abs(mg)+Math.abs(mb))*.3333;
+            const k=k0*sm*1.25/(1+d*d/T2),dr=r-fine[j],dg=g-fine[j+1],db=b-fine[j+2];
+            r-=mr*k+dr*k*.18;g-=mg*k+dg*k*.18;b-=mb*k+db*k*.18;
           }
-          if(big){
-            const tr=big[j],tg=big[j+1],tb=big[j+2];
-            const L=.299*r+.587*g+.114*b,TL=.299*tr+.587*tg+.114*tb+1,f=L/TL,k=k0*tn*.65;
-            r+=(tr*f-r)*k;g+=(tg*f-g)*k;b+=(tb*f-b)*k;
+          if(broad){ // even out colour towards the surrounding skin, keeping brightness
+            const br=broad[j],bg=broad[j+1],bb=broad[j+2],L=.299*r+.587*g+.114*b,TL=.299*br+.587*bg+.114*bb+1,f=L/TL,k=k0*tn*.55;
+            r+=(br*f-r)*k;g+=(bg*f-g)*k;b+=(bb*f-b)*k;
           }
-          if(gl>0){
-            const L=(.299*r+.587*g+.114*b)/255,k=k0*gl*(.45+.55*L);
-            r+=(255-r)*.16*k+4*k;g+=(255-g)*.14*k+3*k;b+=(255-b)*.12*k+3*k;
+          if(gl>0){ // lifts mid-tones only, so bright skin never washes out
+            const L=.299*r+.587*g+.114*b,k=k0*gl*sstep(30,100,L)*(1-sstep(135,215,L));
+            r+=(255-r)*.11*k+3*k;g+=(255-g)*.085*k+1.5*k;b+=(255-b)*.065*k+k;
           }
+          if(tan>0){const k=k0*tan;r*=1-.015*k;g*=1-.075*k;b*=1-.14*k;}
         }
       }
       if(face){
+        if(df>0){
+          const e=M.def[i];
+          if(e){const k=e/255*df*.9;r+=(src[j]-fine[j])*k;g+=(src[j+1]-fine[j+1])*k;b+=(src[j+2]-fine[j+2])*k;}
+        }
+        if(bz>0){
+          const e=M.bronze[i];
+          if(e){const k=e/255*bz*(M.skin?M.skin[i]/255:1);r*=1-.11*k;g*=1-.24*k;b*=1-.33*k;}
+        }
         if(eb>0){
           const e=M.eyes[i];
           if(e){const k=e/255*eb,L=(.299*r+.587*g+.114*b)/255;
@@ -320,11 +407,11 @@ export class Pipe{
         }
         if(coA>0){
           const c=M.contour[i];
-          if(c){const k=c/255*coA*(M.skin?M.skin[i]/255:1)*.75;r*=1-.26*k;g*=1-.36*k;b*=1-.46*k;}
+          if(c){const k=c/255*coA*(M.skin?M.skin[i]/255:1)*.8;r*=1-.24*k;g*=1-.38*k;b*=1-.49*k;}
         }
         if(hlA>0){
           const h=M.hl[i];
-          if(h){const k=h/255*hlA*(M.skin?M.skin[i]/255:1)*.5;r+=(255-r)*.55*k;g+=(255-g)*.5*k;b+=(255-b)*.45*k;}
+          if(h){const L=.299*r+.587*g+.114*b,k=h/255*hlA*(M.skin?M.skin[i]/255:1)*.5*(1-.8*sstep(165,232,L));r+=(255-r)*.5*k;g+=(255-g)*.4*k;b+=(255-b)*.3*k;}
         }
         if(brA>0){
           const e=M.brows[i];
@@ -459,9 +546,46 @@ export class Pipe{
 
   /* ===== stage 3: global adjust + filter ===== */
   stage3(inp,P){
-    const A=makeAdjust(P);
-    if(!A)return inp;
-    return adjustPass(inp,this.W,this.H,A);
+    const A=makeAdjust(P),adj=A?adjustPass(inp,this.W,this.H,A):inp;
+    return P.flash>0?this.flash(adj,P.flash/100):adj;
+  }
+
+  /* compact "digital camera" flash: background falls into shadow, subject is lit warm, skin turns glossy, detail crisps */
+  flash(inp,f){
+    const {W,H,N,F}=this,M=this.masks();
+    const person=M.person?this.personMask(0):null,skin=M.skin;
+    const cx=F?F[1].x:W/2,cy=F?F[1].y:H*.42,fw=this.faceW;
+    const soft=blur(inp,W,H,Math.max(1,this.long/700),4,3,1);
+    const wide=blur(inp,W,H,Math.max(2,fw*.05),4,3,2);
+    const out=new Uint8ClampedArray(inp.length);
+    for(let i=0,j=0;i<N;i++,j+=4){
+      const x=i%W,y=(i/W)|0;
+      let r=inp[j],g=inp[j+1],b=inp[j+2];
+      const L=.299*r+.587*g+.114*b;
+      const dx=(x-cx)/this.long,dy=(y-cy)/this.long,d=Math.sqrt(dx*dx+dy*dy);
+      const m=person?person[i]/255:1-sstep(.18,.55,d);
+      // background: darker, but lamps and windows keep their light
+      const bk=1-f*(.6+.2*sstep(.25,.75,d))*(1-.85*sstep(175,245,L));
+      // subject: brighter mid-tones with a highlight roll-off (never clips to white), deeper blacks
+      const t=L/255,lit=t+f*.62*t*(1-t)*(1-.45*t),con=lit+f*.6*(lit-.5)*lit*(1-lit);
+      const fk=t>.004?con/t:1,k=bk+(fk-bk)*m;
+      r*=k;g*=k;b*=k;
+      // gloss on skin: boost where skin is already catching light
+      if(skin&&skin[i]){
+        const WL=.299*wide[j]+.587*wide[j+1]+.114*wide[j+2];
+        const s=skin[i]/255*f*(sstep(2,28,L-WL)*sstep(95,185,L)*.85+sstep(165,235,L)*.15);
+        r+=(255-r)*.48*s;g+=(255-g)*.43*s;b+=(255-b)*.37*s;
+      }
+      // warm subject, neutral-cool shadows behind
+      const w=f*(m*1-(1-m)*.35);
+      r*=1+.015*w;b*=1-.035*w;
+      const Y=.299*r+.587*g+.114*b,sat=1+.02*f*m-.1*f*(1-m);
+      r=Y+(r-Y)*sat;g=Y+(g-Y)*sat;b=Y+(b-Y)*sat;
+      const sh=f*(.35+.55*m);
+      r+=(inp[j]-soft[j])*sh;g+=(inp[j+1]-soft[j+1])*sh;b+=(inp[j+2]-soft[j+2])*sh;
+      out[j]=r;out[j+1]=g;out[j+2]=b;out[j+3]=255;
+    }
+    return out;
   }
 }
 

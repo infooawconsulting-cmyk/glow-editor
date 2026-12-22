@@ -7,21 +7,21 @@ const view=$('#view'),vctx=view.getContext('2d');
 /* ============ state ============ */
 const DEF={
   master:0,smooth:0,tone:0,glow:0,slim:0,eyeBig:0,nose:0,lipFull:0,waist:0,hips:0,legs:0,eyeBright:0,teeth:0,
-  contourA:0,hlA:0,lipA:0,lipColor:'#b5334f',lipGloss:0,blushA:0,blushColor:'#ee8a85',shadowA:0,shadowColor:'#9a7468',linerA:0,wing:0,browA:0,
+  contourA:0,hlA:0,bronzeA:0,tan:0,define:0,flash:0,lipA:0,lipColor:'#b5334f',lipGloss:0,blushA:0,blushColor:'#c5735c',shadowA:0,shadowColor:'#9a7468',linerA:0,wing:0,browA:0,
   exposure:0,contrast:0,highlights:0,shadows:0,saturation:0,warmth:0,tint:0,fade:0,sharpen:0,vignette:0,grain:0,
   filter:'none',filterAmt:100,
-  bg:'none',bgColor:'#ffffff',bgBlur:75,bgEdge:30,
+  bg:'none',bgColor:'#ffffff',bgBlur:75,bgEdge:8,
 };
-const MW={smooth:.6,tone:.4,glow:.45,eyeBright:.45,teeth:.25,browA:.55,linerA:.4,wing:0,shadowA:.22,blushA:.85,contourA:1.1,hlA:.6,lipGloss:.25,lipFull:.7,slim:0,eyeBig:0,nose:0,waist:0,hips:0,legs:0};
+const MW={smooth:.7,tone:.45,glow:.25,eyeBright:.4,teeth:.25,browA:.55,linerA:.4,wing:0,shadowA:.22,blushA:.65,contourA:.9,hlA:.6,bronzeA:.9,tan:.3,define:.7,lipGloss:.25,lipFull:.7,slim:0,eyeBig:0,nose:0,waist:0,hips:0,legs:0};
 let P={...DEF};
 const G0={rot:0,flip:false,angle:0,aspect:'orig',zoom:1,px:0,py:0};
 let G={...G0};
 let overlays=[],sel=-1,curTab='beauty';
 
 const STAGE={};
-['smooth','tone','glow','eyeBright','teeth','lipA','lipColor','lipGloss','blushA','blushColor','shadowA','shadowColor','linerA','wing','browA','contourA','hlA','bg','bgColor','bgBlur','bgEdge'].forEach(k=>STAGE[k]=0);
+['smooth','tone','glow','eyeBright','teeth','lipA','lipColor','lipGloss','blushA','blushColor','shadowA','shadowColor','linerA','wing','browA','contourA','hlA','bronzeA','tan','define','bg','bgColor','bgBlur','bgEdge'].forEach(k=>STAGE[k]=0);
 ['slim','eyeBig','nose','lipFull','waist','hips','legs'].forEach(k=>STAGE[k]=1);
-['exposure','contrast','highlights','shadows','saturation','warmth','tint','fade','sharpen','vignette','grain','filter','filterAmt'].forEach(k=>STAGE[k]=2);
+['exposure','contrast','highlights','shadows','saturation','warmth','tint','fade','sharpen','vignette','grain','filter','filterAmt','flash'].forEach(k=>STAGE[k]=2);
 
 let img=null,pipe=null,det=null,bgImg=null,pixCanvas=null,bufs=[null,null,null],dirty=0,raf=0,showOrig=false;
 
@@ -46,17 +46,73 @@ async function loadModels(){
   return modelsPromise;
 }
 
-async function detect(canvas){
+/* biggest face in a canvas, as normalised landmarks */
+function bestFace(m,c){
+  try{
+    const r=m.face.detect(c);let best=null,bs=0,box=null;
+    for(const f of r.faceLandmarks||[]){
+      let x0=1,x1=0,y0=1,y1=0;for(const p of f){x0=Math.min(x0,p.x);x1=Math.max(x1,p.x);y0=Math.min(y0,p.y);y1=Math.max(y1,p.y);}
+      const s=(x1-x0)*(y1-y0);if(s>bs){bs=s;best=f;box={x0,x1,y0,y1};}
+    }
+    return best?{pts:best.map(p=>({x:p.x,y:p.y})),box}:null;
+  }catch(e){console.warn('face',e);return null;}
+}
+/* look at one square of the full-size photo, enlarged; result is mapped back to whole-photo coordinates */
+function faceInSquare(m,full,cx,cy,size){
+  const W=full.naturalWidth||full.width,H=full.naturalHeight||full.height,S=640;
+  const c=document.createElement('canvas');c.width=c.height=S;
+  const x=c.getContext('2d');x.imageSmoothingQuality='high';x.fillStyle='#777';x.fillRect(0,0,S,S);
+  const x0=cx-size/2,y0=cy-size/2,k=S/size;x.drawImage(full,-x0*k,-y0*k,W*k,H*k);
+  const f=bestFace(m,c);if(!f)return null;
+  const mx=v=>(x0+v*size)/W,my=v=>(y0+v*size)/H;
+  return{pts:f.pts.map(p=>({x:mx(p.x),y:my(p.y)})),box:{x0:mx(f.box.x0),x1:mx(f.box.x1),y0:my(f.box.y0),y1:my(f.box.y1)}};
+}
+/* find a face even when it is small in the frame: whole photo, then around the body's head, then tile by tile */
+function findFace(m,canvas,full,pose,tiles,upright){
+  const W=full.naturalWidth||full.width,H=full.naturalHeight||full.height,long=Math.max(W,H);
+  // "upright" drops maps lying on their side (forehead more than 45° off the top)
+  const ok=g=>g&&(!upright||Math.abs(Math.atan2((g.pts[10].x-g.pts[152].x)*W,(g.pts[152].y-g.pts[10].y)*H))<Math.PI/4)?g:null;
+  let f=ok(bestFace(m,canvas));
+  // a small face has to sit where the body's nose is, otherwise the map is probably misplaced
+  const onNose=g=>{if(!pose||pose[0].visibility<.6)return true;const n=g.pts[1],w=(g.box.x1-g.box.x0)*W,h=(g.box.y1-g.box.y0)*H;return Math.hypot((n.x-pose[0].x)*W,(n.y-pose[0].y)*H)<Math.max(w,h)*.3;};
+  const small=g=>(g.box.x1-g.box.x0)*W<long*.2;
+  const doubt=f&&small(f)&&!onNose(f)?f:null;if(doubt)f=null;
+  if(!f&&pose){
+    const head=pose.slice(0,11),cx=head.reduce((a,p)=>a+p.x,0)/11*W,cy=head.reduce((a,p)=>a+p.y,0)/11*H;
+    const ears=Math.hypot((pose[7].x-pose[8].x)*W,(pose[7].y-pose[8].y)*H),sh=Math.hypot((pose[11].x-pose[12].x)*W,(pose[11].y-pose[12].y)*H);
+    const size=Math.max(ears*2.6,sh*.9,long*.06);
+    for(const k of [1,1.7,.7]){const g=ok(faceInSquare(m,full,cx,cy,size*k));if(g&&onNose(g)){f=g;break;}}
+  }
+  if(!f&&tiles){
+    for(const frac of [.55,.36,.24,.16]){
+      const size=long*frac,step=size*.6;let bs=0;
+      for(let y=0;y<H;y+=step)for(let x=0;x<W;x+=step){
+        let g=faceInSquare(m,full,Math.min(x+size/2,Math.max(W-size/2,W/2)),Math.min(y+size/2,Math.max(H-size/2,H/2)),size);
+        g=ok(g);
+        if(g){const s=(g.box.x1-g.box.x0)*(g.box.y1-g.box.y0);if(s>bs){bs=s;f=g;}}
+      }
+      if(f)break;
+    }
+  }
+  if(!f)f=doubt; // nothing better turned up
+  if(!f)return null;
+  // small in the frame: run again on a close crop so the outline, lips and eyes are placed precisely
+  const bw=(f.box.x1-f.box.x0)*W,bh=(f.box.y1-f.box.y0)*H;
+  if(Math.max(bw,bh)<long*.45){
+    const g=ok(faceInSquare(m,full,(f.box.x0+f.box.x1)/2*W,(f.box.y0+f.box.y1)/2*H,Math.max(bw,bh)*2));
+    if(g&&(onNose(g)||!onNose(f)))f=g;
+  }
+  return f.pts;
+}
+
+async function detect(canvas,full=canvas,tiles=false,upright=false){
   const out={};
   let m;try{m=await loadModels();}catch(e){return out;}
   try{
-    const r=m.face.detect(canvas);
-    if(r.faceLandmarks&&r.faceLandmarks.length){
-      let best=null,bs=0;
-      for(const f of r.faceLandmarks){let x0=1,x1=0,y0=1,y1=0;for(const p of f){x0=Math.min(x0,p.x);x1=Math.max(x1,p.x);y0=Math.min(y0,p.y);y1=Math.max(y1,p.y);}const s=(x1-x0)*(y1-y0);if(s>bs){bs=s;best=f;}}
-      out.face=best.map(p=>({x:p.x,y:p.y}));
-    }
-  }catch(e){console.warn('face',e);}
+    const r=m.pose.detect(canvas);
+    if(r.landmarks&&r.landmarks[0])out.pose=r.landmarks[0].map(p=>({x:p.x,y:p.y,visibility:p.visibility}));
+  }catch(e){console.warn('pose',e);}
+  const face=findFace(m,canvas,full,out.pose,tiles,upright);if(face)out.face=face;
   try{
     const r=m.seg.segment(canvas);const cm=r.confidenceMasks;
     if(cm&&cm.length>=4){
@@ -68,11 +124,31 @@ async function detect(canvas){
     }
     try{r.close&&r.close();}catch(e){}
   }catch(e){console.warn('seg',e);}
-  try{
-    const r=m.pose.detect(canvas);
-    if(r.landmarks&&r.landmarks[0])out.pose=r.landmarks[0].map(p=>({x:p.x,y:p.y,visibility:p.visibility}));
-  }catch(e){console.warn('pose',e);}
   return out;
+}
+
+/* which quarter-turn (clockwise) puts the person the right way up? The face map and the body model both vote. */
+async function uprightTurns(dc){
+  let m;try{m=await loadModels();}catch(e){return 0;}
+  let best=0,bs=0;
+  for(const q of [0,1,2,3]){
+    const c=q?rotCanvas(dc,q):dc;let score=0;
+    const f=bestFace(m,c);
+    if(f){
+      const roll=Math.abs(Math.atan2((f.pts[10].x-f.pts[152].x)*c.width,(f.pts[152].y-f.pts[10].y)*c.height))*180/Math.PI;
+      if(roll<40)score+=2+(1-roll/40)*.5+Math.min(1,(f.box.x1-f.box.x0)*(f.box.y1-f.box.y0)*4);
+    }
+    try{
+      const p=m.pose.detect(c).landmarks?.[0];
+      if(p&&p[11].visibility>.5&&p[12].visibility>.5){
+        const dx=((p[11].x+p[12].x)/2-p[0].x)*c.width,dy=((p[11].y+p[12].y)/2-p[0].y)*c.height;
+        if(dy>Math.abs(dx))score+=2; // shoulders below the nose
+      }
+    }catch(e){}
+    if(q===0){if(score>=4)return 0;score+=score?.4:0;} // clearly upright already, and ties stay as they are
+    if(score>bs){bs=score;best=q;}
+  }
+  return best;
 }
 
 /* ============ loading a photo ============ */
@@ -97,25 +173,17 @@ function rotCanvas(src,q,maxLong){
 async function setImage(im){
   busy(true,models?'Finding face & body…':'Loading beauty models…');await nextFrame();
   const dc=rotCanvas(im,0,1280);
-  det=await detect(dc);
-  let fixed=0;
-  // quarter-turns (clockwise) needed so the forehead points up, from the face mesh itself
-  const turnsFor=f=>{const v={x:f[10].x-f[152].x,y:f[10].y-f[152].y};const th=Math.atan2(v.x,-v.y)*180/Math.PI;return((Math.round(-th/90)%4)+4)%4;};
-  if(modelsPromise){
-    if(det.face){
-      const q=turnsFor(det.face);
-      if(q){const d2=await detect(rotCanvas(dc,q));if(d2.face){det=d2;fixed=q;}}
-    }else{ // face not found: maybe sideways / upside down, try the other orientations
-      for(const q of [1,3,2]){
-        const d2=await detect(rotCanvas(dc,q));
-        if(d2.face){const q2=turnsFor(d2.face);det=d2;fixed=q;if(q2){const d3=await detect(rotCanvas(rotCanvas(dc,q),q2));if(d3.face){det=d3;fixed=(q+q2)%4;}}break;}
-      }
-    }
-    if(fixed)im=rotCanvas(im,fixed,4096);
+  const fixed=await uprightTurns(dc);
+  const up=fixed?rotCanvas(dc,fixed):dc,full=fixed?rotCanvas(im,fixed,4096):im;
+  det=await detect(up,full);
+  if(!det.face&&models){ // small, distant face: search the photo piece by piece
+    busy(true,'Looking for a face…');await nextFrame();
+    const d4=await detect(up,full,true,true);if(d4.face)det=d4;
   }
+  if(fixed)im=full;
   img=im;
   const nw=im.naturalWidth||im.width,nh=im.naturalHeight||im.height;
-  const sc=Math.min(1,1100/Math.max(nw,nh)),W=Math.round(nw*sc),H=Math.round(nh*sc);
+  const sc=Math.min(1,1280/Math.max(nw,nh)),W=Math.round(nw*sc),H=Math.round(nh*sc);
   busy(true,'Preparing…');await nextFrame();
   pipe=new Pipe(W,H,det,im);
   pixCanvas=document.createElement('canvas');pixCanvas.width=W;pixCanvas.height=H;
@@ -255,21 +323,22 @@ const TABS=[
  {id:'beauty',name:'Beauty',icon:'✨',build(p){
    const m=slider(p,'master','Beauty',0,100,{cls:'master',set:v=>{P.master=v;for(const k in MW){P[k]=Math.min(100,Math.round(v*MW[k]));}refreshSliders();schedule(0);}});
    const hint=document.createElement('div');hint.className='hint';hint.textContent='One slider for the whole look. Makeup look: soft skin, blush, cheek contour, fuller lips, defined eyes. Fine-tune in Makeup.';p.appendChild(hint);
-   h3(p,'Skin');slider(p,'smooth','Smooth skin');slider(p,'tone','Even tone');slider(p,'glow','Glow');
+   slider(p,'flash','📸 Camera flash');
+   h3(p,'Skin');slider(p,'smooth','Smooth skin');slider(p,'tone','Even tone');slider(p,'glow','Glow');slider(p,'tan','Warm tan');
    h3(p,'Face');slider(p,'slim','Slim face');slider(p,'eyeBig','Bigger eyes');slider(p,'nose','Slim nose');slider(p,'lipFull','Fuller lips');
-   h3(p,'Details');slider(p,'eyeBright','Brighten eyes');slider(p,'teeth','Whiten teeth');
+   h3(p,'Details');slider(p,'eyeBright','Brighten eyes');slider(p,'teeth','Whiten teeth');slider(p,'define','Definition');
    h3(p,'Body');slider(p,'waist','Waist');slider(p,'hips','Hips & thighs');slider(p,'legs','Legs');
-   resetBtn(p,Object.keys(MW).concat('master'));
+   resetBtn(p,Object.keys(MW).concat('master','flash'));
  }},
  {id:'makeup',name:'Makeup',icon:'💄',build(p){
    h3(p,'Lipstick');swatches(p,'lipColor',['#b5334f','#d9546e','#e8858f','#c7625b','#8e2a3c','#6b1d2e','#d98a7a','#e0527d']);
    slider(p,'lipA','Colour');slider(p,'lipGloss','Gloss');
-   h3(p,'Blush');swatches(p,'blushColor',['#f0817f','#f4a0a6','#e86b86','#e8967a','#d4707a']);slider(p,'blushA','Amount');
+   h3(p,'Blush');swatches(p,'blushColor',['#c5735c','#a8624a','#e8967a','#d4707a','#f0817f','#f4a0a6','#e86b86']);slider(p,'blushA','Amount');
    h3(p,'Eyeshadow');swatches(p,'shadowColor',['#b07a8c','#c9a27a','#8a6a9e','#6e8aa6','#7a5a4a','#d9a0a8','#555555']);slider(p,'shadowA','Amount');
    h3(p,'Eyeliner');slider(p,'linerA','Liner');slider(p,'wing','Wing');
-   h3(p,'Cheeks');slider(p,'contourA','Cheekbone contour');slider(p,'hlA','Highlight');
+   h3(p,'Cheeks');slider(p,'bronzeA','Bronzer');slider(p,'contourA','Cheekbone contour');slider(p,'hlA','Highlight');
    h3(p,'Brows');slider(p,'browA','Darken');
-   resetBtn(p,['lipA','lipGloss','contourA','hlA','blushA','shadowA','linerA','wing','browA']);
+   resetBtn(p,['lipA','lipGloss','bronzeA','contourA','hlA','blushA','shadowA','linerA','wing','browA']);
  }},
  {id:'adjust',name:'Adjust',icon:'🎚',build(p){
    [['exposure','Brightness'],['contrast','Contrast'],['highlights','Highlights'],['shadows','Shadows'],['saturation','Colour'],['warmth','Warmth'],['tint','Tint']].forEach(([k,l])=>slider(p,k,l,-100,100));
@@ -400,7 +469,7 @@ $('#btnSave').onclick=async()=>{
   busy(true,'Rendering full-size photo…');await nextFrame();
   try{
     const nw=img.naturalWidth||img.width,nh=img.naturalHeight||img.height;
-    const sc=Math.min(1,3200/Math.max(nw,nh)),W=Math.round(nw*sc),H=Math.round(nh*sc);
+    const sc=Math.min(1,3600/Math.max(nw,nh)),W=Math.round(nw*sc),H=Math.round(nh*sc);
     let ep;
     if(W===pipe.W&&H===pipe.H)ep=pipe;else ep=new Pipe(W,H,det,img);
     await nextFrame();
@@ -440,7 +509,7 @@ window.GlowAPI={openImage:async im=>{await setImage(im);},openFile};
 window.__loadURL=async u=>{const im=new Image();im.src=u;await im.decode();await setImage(im);};
 
 /* ============ version + self-update ============ */
-const BUILD='v14';
+const BUILD='v15';
 $('#ver').textContent=BUILD;const hv=document.getElementById('homeVer');if(hv)hv.textContent=BUILD;
 fetch('version.json?'+Date.now(),{cache:'no-store'}).then(r=>r.json()).then(async v=>{
   if(v.build&&v.build!==BUILD&&!sessionStorage.getItem('glowReloaded')){
