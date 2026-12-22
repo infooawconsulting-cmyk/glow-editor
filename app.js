@@ -7,12 +7,12 @@ const view=$('#view'),vctx=view.getContext('2d');
 /* ============ state ============ */
 const DEF={
   master:0,smooth:0,tone:0,glow:0,slim:0,eyeBig:0,nose:0,lipFull:0,waist:0,hips:0,legs:0,eyeBright:0,teeth:0,
-  contourA:0,hlA:0,bronzeA:0,tan:0,define:0,flash:0,lipA:0,lipColor:'#b5334f',lipGloss:0,blushA:0,blushColor:'#c5735c',shadowA:0,shadowColor:'#9a7468',linerA:0,wing:0,browA:0,
+  contourA:0,hlA:0,bronzeA:0,tan:0,define:0,flash:0,golden:0,lipA:0,lipColor:'#b5334f',lipGloss:0,blushA:0,blushColor:'#c5735c',shadowA:0,shadowColor:'#9a7468',linerA:0,wing:0,browA:0,
   exposure:0,contrast:0,highlights:0,shadows:0,saturation:0,warmth:0,tint:0,fade:0,sharpen:0,vignette:0,grain:0,
   filter:'none',filterAmt:100,
   bg:'none',bgColor:'#ffffff',bgBlur:75,bgEdge:8,
 };
-const MW={smooth:.7,tone:.45,glow:.25,eyeBright:.4,teeth:.25,browA:.55,linerA:.4,wing:0,shadowA:.22,blushA:.65,contourA:.9,hlA:.6,bronzeA:.9,tan:.3,define:.7,lipGloss:.25,lipFull:.7,slim:0,eyeBig:0,nose:0,waist:0,hips:0,legs:0};
+const MW={smooth:.7,tone:.45,glow:.25,eyeBright:.4,teeth:.25,browA:.55,linerA:.4,wing:0,shadowA:.22,blushA:.45,contourA:.9,hlA:.6,bronzeA:.76,golden:1,tan:.3,define:.7,lipGloss:.25,lipFull:.7,slim:0,eyeBig:0,nose:0,waist:0,hips:0,legs:0};
 let P={...DEF};
 const G0={rot:0,flip:false,angle:0,aspect:'orig',zoom:1,px:0,py:0};
 let G={...G0};
@@ -21,7 +21,7 @@ let overlays=[],sel=-1,curTab='beauty';
 const STAGE={};
 ['smooth','tone','glow','eyeBright','teeth','lipA','lipColor','lipGloss','blushA','blushColor','shadowA','shadowColor','linerA','wing','browA','contourA','hlA','bronzeA','tan','define','bg','bgColor','bgBlur','bgEdge'].forEach(k=>STAGE[k]=0);
 ['slim','eyeBig','nose','lipFull','waist','hips','legs'].forEach(k=>STAGE[k]=1);
-['exposure','contrast','highlights','shadows','saturation','warmth','tint','fade','sharpen','vignette','grain','filter','filterAmt','flash'].forEach(k=>STAGE[k]=2);
+['exposure','contrast','highlights','shadows','saturation','warmth','tint','fade','sharpen','vignette','grain','filter','filterAmt','flash','golden'].forEach(k=>STAGE[k]=2);
 
 let img=null,pipe=null,det=null,bgImg=null,pixCanvas=null,bufs=[null,null,null],dirty=0,raf=0,showOrig=false;
 
@@ -378,6 +378,7 @@ const TABS=[
    const m=slider(p,'master','Beauty',0,100,{cls:'master',set:v=>{P.master=v;for(const k in MW){P[k]=Math.min(100,Math.round(v*MW[k]));}refreshSliders();schedule(0);}});
    const hint=document.createElement('div');hint.className='hint';hint.textContent='One slider for the whole look. Makeup look: soft skin, blush, cheek contour, fuller lips, defined eyes. Fine-tune in Makeup.';p.appendChild(hint);
    slider(p,'flash','📸 Camera flash');
+   slider(p,'golden','☀️ Golden warmth');
    h3(p,'Skin');slider(p,'smooth','Smooth skin');slider(p,'tone','Even tone');slider(p,'glow','Glow');slider(p,'tan','Warm tan');
    h3(p,'Face');slider(p,'slim','Slim face');slider(p,'eyeBig','Bigger eyes');slider(p,'nose','Slim nose');slider(p,'lipFull','Fuller lips');
    h3(p,'Details');slider(p,'eyeBright','Brighten eyes');slider(p,'teeth','Whiten teeth');slider(p,'define','Definition');
@@ -563,7 +564,7 @@ window.GlowAPI={openImage:async im=>{await setImage(im);},openFile};
 window.__loadURL=async u=>{const im=new Image();im.src=u;await im.decode();await setImage(im);};
 
 /* ============ version + self-update ============ */
-const BUILD='v16';
+const BUILD='v17';
 $('#ver').textContent=BUILD;const hv=document.getElementById('homeVer');if(hv)hv.textContent=BUILD;
 fetch('version.json?'+Date.now(),{cache:'no-store'}).then(r=>r.json()).then(async v=>{
   if(v.build&&v.build!==BUILD&&!sessionStorage.getItem('glowReloaded')){

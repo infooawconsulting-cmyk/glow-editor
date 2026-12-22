@@ -272,6 +272,26 @@ export class Pipe{
     this.cache.m=M;return M;
   }
 
+  /* 0..1: how much warmth this photo can take, judged from the colour of the skin in it (or of the whole photo) */
+  warmNeed(){
+    if(this.cache.need!=null)return this.cache.need;
+    const M=this.masks(),src=this.src;let r=0,b=0,n=0,ar=0,ab=0;
+    for(let i=0,j=0;i<this.N;i+=7,j+=28){ar+=src[j];ab+=src[j+2];if(M.skin&&M.skin[i]>160){r+=src[j];b+=src[j+2];n++;}}
+    if(n<60){r=ar;b=ab;}
+    return this.cache.need=clamp((2.15-r/(b||1))/.55,.2,1);
+  }
+
+  /* golden warmth over the whole picture so she and the background stay in the same light; whites and lamps are spared */
+  golden(inp,amt){
+    const out=new Uint8ClampedArray(inp),k0=amt*this.warmNeed();
+    for(let j=0;j<out.length;j+=4){
+      const r=inp[j],g=inp[j+1],b=inp[j+2],L=.299*r+.587*g+.114*b,k=k0*(1-.65*sstep(190,240,L))*(1-sstep(240,254,L));
+      const nr=r*(1+.075*k),ng=g*(1+.012*k),nb=b*(1-.11*k),f=1+(L/(.299*nr+.587*ng+.114*nb+.001)-1)*.6;
+      out[j]=nr*f;out[j+1]=ng*f;out[j+2]=nb*f;
+    }
+    return out;
+  }
+
   /* person mask softened by edge amount; cached */
   personMask(edge){
     const M=this.masks();if(!M.person)return null;
@@ -347,6 +367,7 @@ export class Pipe{
     const wide=sm>0&&skin?this.skinAvg(fw*.03,skin):null,broad=tn>0&&skin?this.skinAvg(fw*.11,skin):null;
     const face=anyFace&&this.F;
     const lc=hex(P.lipColor),bc=hex(P.blushColor),sc=hex(P.shadowColor);
+    const bm=[bc[0]/200,bc[1]/150,bc[2]/130],bml=(.299*bc[0]+.587*bc[1]+.114*bc[2])/162.7;for(let c=0;c<3;c++)bm[c]=1+(bm[c]/bml-1)*.6;
     const lcL=.299*lc[0]+.587*lc[1]+.114*lc[2]+1,bcL=.299*bc[0]+.587*bc[1]+.114*bc[2]+1,scL=.299*sc[0]+.587*sc[1]+.114*sc[2]+1;
     let pm=null,bgb=null,bgAmt=1,bgBlurMode=false;
     if(useBg&&M.person){pm=this.personMask(P.bgEdge);bgb=this.bgBuffer(P,bgImg);if(P.bg==='blur'){bgBlurMode=true;bgAmt=P.bgBlur/100;}}
@@ -370,7 +391,7 @@ export class Pipe{
             const L=.299*r+.587*g+.114*b,k=k0*gl*sstep(30,100,L)*(1-sstep(135,215,L));
             r+=(255-r)*.11*k+3*k;g+=(255-g)*.085*k+1.5*k;b+=(255-b)*.065*k+k;
           }
-          if(tan>0){const k=k0*tan;r*=1-.015*k;g*=1-.075*k;b*=1-.14*k;}
+          if(tan>0){const k=k0*tan;r*=1-.03*k;g*=1-.07*k;b*=1-.1*k;}
         }
       }
       if(face){
@@ -380,7 +401,7 @@ export class Pipe{
         }
         if(bz>0){
           const e=M.bronze[i];
-          if(e){const k=e/255*bz*(M.skin?M.skin[i]/255:1);r*=1-.11*k;g*=1-.24*k;b*=1-.33*k;}
+          if(e){const k=e/255*bz*(M.skin?M.skin[i]/255:1);r*=1-.11*k;g*=1-.18*k;b*=1-.21*k;}
         }
         if(eb>0){
           const e=M.eyes[i];
@@ -388,7 +409,7 @@ export class Pipe{
             const lift=k*(.35+.65*L);r+=(255-r)*.22*lift+(r-110)*.1*k;g+=(255-g)*.22*lift+(g-110)*.1*k;b+=(255-b)*.22*lift+(b-110)*.1*k;}
         }
         if(shA>0){const e=M.shadow[i];if(e){const a=e/255*shA*.75,L=.299*r+.587*g+.114*b,t=clamp(L/scL,.3,1.6);r+=(sc[0]*t-r)*a;g+=(sc[1]*t-g)*a;b+=(sc[2]*t-b)*a;}}
-        if(blA>0){const e=M.blush[i];if(e){const a=e/255*blA*.85,L=.299*r+.587*g+.114*b,t=clamp(L/bcL,.3,1.8);r+=(bc[0]*t-r)*a;g+=(bc[1]*t-g)*a;b+=(bc[2]*t-b)*a;}}
+        if(blA>0){const e=M.blush[i];if(e){const a=e/255*blA*.85*(M.skin?M.skin[i]/255:1);r+=r*(bm[0]*.97-1)*a;g+=g*(bm[1]*.97-1)*a;b+=b*(bm[2]*.97-1)*a;}}
         if(lipA>0||lipG>0){
           const e=M.lips[i];
           if(e){const k=e/255,L=.299*r+.587*g+.114*b;
@@ -407,7 +428,7 @@ export class Pipe{
         }
         if(coA>0){
           const c=M.contour[i];
-          if(c){const k=c/255*coA*(M.skin?M.skin[i]/255:1)*.8;r*=1-.24*k;g*=1-.38*k;b*=1-.49*k;}
+          if(c){const k=c/255*coA*(M.skin?M.skin[i]/255:1)*.8;r*=1-.25*k;g*=1-.33*k;b*=1-.37*k;}
         }
         if(hlA>0){
           const h=M.hl[i];
@@ -547,7 +568,8 @@ export class Pipe{
   /* ===== stage 3: global adjust + filter ===== */
   stage3(inp,P){
     const A=makeAdjust(P),adj=A?adjustPass(inp,this.W,this.H,A):inp;
-    return P.flash>0?this.flash(adj,P.flash/100):adj;
+    const lit=P.flash>0?this.flash(adj,P.flash/100):adj;
+    return P.golden>0?this.golden(lit,P.golden/100):lit;
   }
 
   /* compact "digital camera" flash: background falls into shadow, subject is lit warm, skin turns glossy, detail crisps */
@@ -557,15 +579,15 @@ export class Pipe{
     const cx=F?F[1].x:W/2,cy=F?F[1].y:H*.42,fw=this.faceW;
     const soft=blur(inp,W,H,Math.max(1,this.long/700),4,3,1);
     const wide=blur(inp,W,H,Math.max(2,fw*.05),4,3,2);
-    const out=new Uint8ClampedArray(inp.length);
+    const out=new Uint8ClampedArray(inp.length),need=this.warmNeed();
     for(let i=0,j=0;i<N;i++,j+=4){
       const x=i%W,y=(i/W)|0;
       let r=inp[j],g=inp[j+1],b=inp[j+2];
       const L=.299*r+.587*g+.114*b;
       const dx=(x-cx)/this.long,dy=(y-cy)/this.long,d=Math.sqrt(dx*dx+dy*dy);
-      const m=person?person[i]/255:1-sstep(.18,.55,d);
+      const m=person?sstep(.3,.92,person[i]/255):1-sstep(.18,.55,d);
       // background: darker, but lamps and windows keep their light
-      const bk=1-f*(.6+.2*sstep(.25,.75,d))*(1-.85*sstep(175,245,L));
+      const bk=1-f*(.6+.2*sstep(.25,.75,d))*(1-.88*sstep(145,220,L));
       // subject: brighter mid-tones with a highlight roll-off (never clips to white), deeper blacks
       const t=L/255,lit=t+f*.62*t*(1-t)*(1-.45*t),con=lit+f*.6*(lit-.5)*lit*(1-lit);
       const fk=t>.004?con/t:1,k=bk+(fk-bk)*m;
@@ -577,9 +599,9 @@ export class Pipe{
         r+=(255-r)*.48*s;g+=(255-g)*.43*s;b+=(255-b)*.37*s;
       }
       // warm subject, neutral-cool shadows behind
-      const w=f*(m*1-(1-m)*.35);
+      const w=f*m*need;
       r*=1+.015*w;b*=1-.035*w;
-      const Y=.299*r+.587*g+.114*b,sat=1+.02*f*m-.1*f*(1-m);
+      const Y=.299*r+.587*g+.114*b,sat=1-.04*f*(1-m)-.05*f*m*(1-need);
       r=Y+(r-Y)*sat;g=Y+(g-Y)*sat;b=Y+(b-Y)*sat;
       const sh=f*(.35+.55*m);
       r+=(inp[j]-soft[j])*sh;g+=(inp[j+1]-soft[j+1])*sh;b+=(inp[j+2]-soft[j+2])*sh;
