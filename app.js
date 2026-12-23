@@ -183,7 +183,7 @@ async function setImage(im){
   if(fixed)im=full;
   img=im;
   const nw=im.naturalWidth||im.width,nh=im.naturalHeight||im.height;
-  const sc=Math.min(1,1280/Math.max(nw,nh)),W=Math.round(nw*sc),H=Math.round(nh*sc);
+  const sc=Math.min(1,1440/Math.max(nw,nh)),W=Math.round(nw*sc),H=Math.round(nh*sc);
   busy(true,'Preparing…');await nextFrame();
   pipe=new Pipe(W,H,det,im);
   pixCanvas=document.createElement('canvas');pixCanvas.width=W;pixCanvas.height=H;
@@ -521,53 +521,25 @@ addEventListener('drop',e=>{e.preventDefault();const f=e.dataTransfer.files[0];i
 
 /* ============ export ============ */
 let outBlob=null,outName='glow.jpg';
-/* Saving is the memory-hungry part, and an iPhone closes the whole app if it runs out. So: a size it can manage,
-   nothing kept that isn't needed, and if it still dies, a smaller size next time. */
-const SAVE_SIZES=[2048,1600,1200];
-let saveStep=Math.min(SAVE_SIZES.length-1,+localStorage.getItem('glowSaveStep')||0);
-const died=localStorage.getItem('glowSaving');
-if(died!==null){
-  localStorage.removeItem('glowSaving');
-  saveStep=Math.min(SAVE_SIZES.length-1,+died+1);localStorage.setItem('glowSaveStep',saveStep);
-  setTimeout(()=>toast('Saving didn’t finish last time. Your next save will be a bit smaller.',5000),800);
-}
-async function renderPhoto(maxSide){
-  const nw=img.naturalWidth||img.width,nh=img.naturalHeight||img.height;
-  const sc=Math.min(1,maxSide/Math.max(nw,nh)),W=Math.round(nw*sc),H=Math.round(nh*sc);
-  const ep=W===pipe.W&&H===pipe.H?pipe:new Pipe(W,H,det,img);
-  let pc=null,out=null;
-  try{
-    await nextFrame();
-    let buf=ep.stage1(P,bgImg);ep.slim();await nextFrame();
-    buf=ep.stage2(buf,P);await nextFrame();
-    buf=ep.stage3(buf,P);ep.cache={};await nextFrame();
-    pc=document.createElement('canvas');pc.width=W;pc.height=H;
-    pc.getContext('2d').putImageData(new ImageData(buf,W,H),0,0);buf=null;
-    out=document.createElement('canvas');
-    renderFinal(out,pc,G,overlays,false);
-    freeCanvas(pc);
-    const blob=await new Promise(r=>out.toBlob(r,'image/jpeg',.95));
-    if(!blob)throw new Error('no image');
-    return blob;
-  }finally{if(pc)freeCanvas(pc);if(out)freeCanvas(out);}
-}
+/* Save exactly what is on screen. A second, bigger render was too much for the iPhone (it closed the app or never finished). */
+localStorage.removeItem('glowSaving');localStorage.removeItem('glowSaveStep');
 $('#btnSave').onclick=async()=>{
   if(!img)return;
-  busy(true,'Rendering full-size photo…');await nextFrame();
-  // let go of the preview's working memory first; it is rebuilt on the next slider move
-  pipe.cache={};bufs=[null,null,null];
-  outBlob=null;
-  for(let step=saveStep;step<SAVE_SIZES.length&&!outBlob;step++){
-    localStorage.setItem('glowSaving',step);
-    try{outBlob=await renderPhoto(SAVE_SIZES[step]);}catch(e){console.error(e);}
-    localStorage.removeItem('glowSaving');
-  }
-  if(outBlob){
+  busy(true,'Saving…');await nextFrame();
+  try{
+    showOrig=false;draw();
+    const out=document.createElement('canvas');
+    renderFinal(out,pixCanvas,G,overlays,false);
+    // toDataURL finishes there and then; toBlob has to call back, which is one more thing that can hang
+    const bin=atob(out.toDataURL('image/jpeg',.95).split(',')[1]);
+    freeCanvas(out);
+    const bytes=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
+    outBlob=new Blob([bytes],{type:'image/jpeg'});
     outName='glow-'+Date.now()+'.jpg';
     URL.revokeObjectURL($('#sheetImg').src);
     $('#sheetImg').src=URL.createObjectURL(outBlob);
     $('#sheet').hidden=false;
-  }else toast('Could not save – try again');
+  }catch(e){console.error(e);toast('Could not save – try again');}
   busy(false);
 };
 $('#btnClose').onclick=()=>{$('#sheet').hidden=true;};
@@ -593,7 +565,7 @@ window.GlowAPI={openImage:async im=>{await setImage(im);},openFile};
 window.__loadURL=async u=>{const im=new Image();im.src=u;await im.decode();await setImage(im);};
 
 /* ============ version + self-update ============ */
-const BUILD='v18';
+const BUILD='v19';
 $('#ver').textContent=BUILD;const hv=document.getElementById('homeVer');if(hv)hv.textContent=BUILD;
 fetch('version.json?'+Date.now(),{cache:'no-store'}).then(r=>r.json()).then(async v=>{
   if(v.build&&v.build!==BUILD&&!sessionStorage.getItem('glowReloaded')){
