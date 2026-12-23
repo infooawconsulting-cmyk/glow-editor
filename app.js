@@ -1,5 +1,5 @@
 import {FilesetResolver,FaceLandmarker,ImageSegmenter,PoseLandmarker} from './lib/vision_bundle.mjs';
-import {Pipe,FILTERS,makeAdjust,adjustPass,clamp,dist,sstep} from './engine.js';
+import {Pipe,FILTERS,makeAdjust,adjustPass,clamp,dist,sstep,freeCanvas} from './engine.js';
 
 const $=s=>document.querySelector(s);
 const view=$('#view'),vctx=view.getContext('2d');
@@ -226,6 +226,7 @@ function renderFinal(target,pc,g,ovs,showSel,maxLong){
     const x=r.getContext('2d');x.translate(r.width/2,r.height/2);x.rotate(q*Math.PI/2);x.drawImage(pc,-pc.width/2,-pc.height/2);
     src=r;
   }
+  const temp=src!==pc?src:null;
   const w=src.width,h=src.height;
   const th=Math.abs(g.angle)*Math.PI/180,c=Math.cos(th),s=Math.sin(th);
   const a=ASPECT[g.aspect]||(w/h);
@@ -241,6 +242,7 @@ function renderFinal(target,pc,g,ovs,showSel,maxLong){
   const x=target.getContext('2d');x.save();x.imageSmoothingQuality='high';
   x.fillStyle='#fff';x.fillRect(0,0,ow,oh);
   x.translate(ow/2,oh/2);x.rotate(g.angle*Math.PI/180);x.scale(sc*(g.flip?-1:1),sc);x.drawImage(src,-cx,-cy);x.restore();
+  if(temp)freeCanvas(temp);
   drawOverlays(x,ow,oh,ovs,showSel);
 }
 const FONTS={sans:'-apple-system,Helvetica,Arial,sans-serif',serif:'Georgia,"Times New Roman",serif',script:'"Snell Roundhand","Brush Script MT","Segoe Script",cursive',mono:'Menlo,Consolas,monospace'};
@@ -519,28 +521,53 @@ addEventListener('drop',e=>{e.preventDefault();const f=e.dataTransfer.files[0];i
 
 /* ============ export ============ */
 let outBlob=null,outName='glow.jpg';
+/* Saving is the memory-hungry part, and an iPhone closes the whole app if it runs out. So: a size it can manage,
+   nothing kept that isn't needed, and if it still dies, a smaller size next time. */
+const SAVE_SIZES=[2048,1600,1200];
+let saveStep=Math.min(SAVE_SIZES.length-1,+localStorage.getItem('glowSaveStep')||0);
+const died=localStorage.getItem('glowSaving');
+if(died!==null){
+  localStorage.removeItem('glowSaving');
+  saveStep=Math.min(SAVE_SIZES.length-1,+died+1);localStorage.setItem('glowSaveStep',saveStep);
+  setTimeout(()=>toast('Saving didn’t finish last time. Your next save will be a bit smaller.',5000),800);
+}
+async function renderPhoto(maxSide){
+  const nw=img.naturalWidth||img.width,nh=img.naturalHeight||img.height;
+  const sc=Math.min(1,maxSide/Math.max(nw,nh)),W=Math.round(nw*sc),H=Math.round(nh*sc);
+  const ep=W===pipe.W&&H===pipe.H?pipe:new Pipe(W,H,det,img);
+  let pc=null,out=null;
+  try{
+    await nextFrame();
+    let buf=ep.stage1(P,bgImg);ep.slim();await nextFrame();
+    buf=ep.stage2(buf,P);await nextFrame();
+    buf=ep.stage3(buf,P);ep.cache={};await nextFrame();
+    pc=document.createElement('canvas');pc.width=W;pc.height=H;
+    pc.getContext('2d').putImageData(new ImageData(buf,W,H),0,0);buf=null;
+    out=document.createElement('canvas');
+    renderFinal(out,pc,G,overlays,false);
+    freeCanvas(pc);
+    const blob=await new Promise(r=>out.toBlob(r,'image/jpeg',.95));
+    if(!blob)throw new Error('no image');
+    return blob;
+  }finally{if(pc)freeCanvas(pc);if(out)freeCanvas(out);}
+}
 $('#btnSave').onclick=async()=>{
   if(!img)return;
   busy(true,'Rendering full-size photo…');await nextFrame();
-  try{
-    const nw=img.naturalWidth||img.width,nh=img.naturalHeight||img.height;
-    const sc=Math.min(1,3600/Math.max(nw,nh)),W=Math.round(nw*sc),H=Math.round(nh*sc);
-    let ep;
-    if(W===pipe.W&&H===pipe.H)ep=pipe;else ep=new Pipe(W,H,det,img);
-    await nextFrame();
-    const s1=ep.stage1(P,bgImg);await nextFrame();
-    const s2=ep.stage2(s1,P);await nextFrame();
-    const s3=ep.stage3(s2,P);
-    const pc=document.createElement('canvas');pc.width=W;pc.height=H;
-    pc.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(s3),W,H),0,0);
-    const out=document.createElement('canvas');
-    renderFinal(out,pc,G,overlays,false);
-    outBlob=await new Promise(r=>out.toBlob(r,'image/jpeg',.95));
+  // let go of the preview's working memory first; it is rebuilt on the next slider move
+  pipe.cache={};bufs=[null,null,null];
+  outBlob=null;
+  for(let step=saveStep;step<SAVE_SIZES.length&&!outBlob;step++){
+    localStorage.setItem('glowSaving',step);
+    try{outBlob=await renderPhoto(SAVE_SIZES[step]);}catch(e){console.error(e);}
+    localStorage.removeItem('glowSaving');
+  }
+  if(outBlob){
     outName='glow-'+Date.now()+'.jpg';
+    URL.revokeObjectURL($('#sheetImg').src);
     $('#sheetImg').src=URL.createObjectURL(outBlob);
     $('#sheet').hidden=false;
-    if(ep!==pipe){ep.cache={};}
-  }catch(e){console.error(e);toast('Could not save – try again');}
+  }else toast('Could not save – try again');
   busy(false);
 };
 $('#btnClose').onclick=()=>{$('#sheet').hidden=true;};
@@ -550,8 +577,10 @@ $('#btnShare').onclick=async()=>{
   try{
     if(navigator.canShare&&navigator.canShare({files:[file]})){await navigator.share({files:[file]});return;}
   }catch(e){if(e.name==='AbortError')return;}
-  download();
+  if(IOS)toast('Press and hold the photo above, then choose Save to Photos',5000);else download();
 };
+const IOS=/iP(hone|ad|od)/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+if(IOS)$('#btnDl').hidden=true;
 function download(){const a=document.createElement('a');a.href=URL.createObjectURL(outBlob);a.download=outName;document.body.appendChild(a);a.click();a.remove();}
 $('#btnDl').onclick=download;
 
@@ -564,7 +593,7 @@ window.GlowAPI={openImage:async im=>{await setImage(im);},openFile};
 window.__loadURL=async u=>{const im=new Image();im.src=u;await im.decode();await setImage(im);};
 
 /* ============ version + self-update ============ */
-const BUILD='v17';
+const BUILD='v18';
 $('#ver').textContent=BUILD;const hv=document.getElementById('homeVer');if(hv)hv.textContent=BUILD;
 fetch('version.json?'+Date.now(),{cache:'no-store'}).then(r=>r.json()).then(async v=>{
   if(v.build&&v.build!==BUILD&&!sessionStorage.getItem('glowReloaded')){

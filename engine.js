@@ -62,6 +62,9 @@ export function resampleU8(f,sw,sh,W,H){
   return o;
 }
 
+/** iOS keeps a canvas's memory until it is shrunk, so do that as soon as we are done with one */
+export const freeCanvas=c=>{c.width=c.height=0;};
+
 /** Draw into one canvas using R,G,B as three independent mask channels. */
 function drawMasks(W,H,fn){
   const c=document.createElement('canvas');c.width=W;c.height=H;
@@ -69,7 +72,7 @@ function drawMasks(W,H,fn){
   x.fillStyle='#000';x.fillRect(0,0,W,H);
   x.globalCompositeOperation='lighter';
   fn(x);
-  const d=x.getImageData(0,0,W,H).data,N=W*H;
+  const d=x.getImageData(0,0,W,H).data,N=W*H;freeCanvas(c);
   const o=[new Uint8ClampedArray(N),new Uint8ClampedArray(N),new Uint8ClampedArray(N)];
   for(let i=0,j=0;i<N;i++,j+=4){o[0][i]=d[j];o[1][i]=d[j+1];o[2][i]=d[j+2];}
   return o;
@@ -95,7 +98,7 @@ export class Pipe{
     const c=document.createElement('canvas');c.width=W;c.height=H;
     const x=c.getContext('2d',{willReadFrequently:true});
     x.imageSmoothingQuality='high';x.drawImage(img,0,0,W,H);
-    this.src=x.getImageData(0,0,W,H).data;
+    this.src=x.getImageData(0,0,W,H).data;freeCanvas(c);
     this.F=det.face?det.face.map(p=>({x:p.x*W,y:p.y*H})):null;
   }
   get long(){return Math.max(this.W,this.H)}
@@ -347,7 +350,7 @@ export class Pipe{
         if(g.length===1){x.fillStyle=g[0];x.fillRect(0,0,W,H);}
         else{const gr=x.createLinearGradient(0,0,W*.3,H);gr.addColorStop(0,g[0]);gr.addColorStop(1,g[1]);x.fillStyle=gr;x.fillRect(0,0,W,H);}
       }
-      buf=x.getImageData(0,0,W,H).data;
+      buf=x.getImageData(0,0,W,H).data;freeCanvas(c);
     }
     this.cache.bgKey=key;return this.cache.bgBuf=buf;
   }
@@ -453,6 +456,12 @@ export class Pipe{
     return out;
   }
 
+  /* used while saving: drop everything the later stages no longer need */
+  slim(){
+    const M=this.cache.m;if(M)for(const k in M)if(k!=='person'&&k!=='skin'&&k!=='fw')delete M[k];
+    for(const k in this.cache)if(k!=='m'&&k!=='need')delete this.cache[k];
+  }
+
   /* ===== warp ops ===== */
   faceOps(P){
     const F=this.F,ops=[];if(!F)return ops;
@@ -537,15 +546,16 @@ export class Pipe{
   stage2(inp,P){
     const ops=[...this.faceOps(P),...this.bodyOps(P)];
     if(!ops.length)return inp;
-    const {W,H,N}=this,fld=new Float32Array(N*2);
-    let x0=W,y0=H,x1=0,y1=0;
-    for(const op of ops){
-      const R=op.r,R2=R*R;
-      const bx0=Math.max(0,Math.floor(op.x-R)),bx1=Math.min(W-1,Math.ceil(op.x+R)),by0=Math.max(0,Math.floor(op.y-R)),by1=Math.min(H-1,Math.ceil(op.y+R));
-      if(bx0<x0)x0=bx0;if(by0<y0)y0=by0;if(bx1>x1)x1=bx1;if(by1>y1)y1=by1;
+    const {W,H}=this;
+    const boxes=ops.map(op=>[Math.max(0,Math.floor(op.x-op.r)),Math.max(0,Math.floor(op.y-op.r)),Math.min(W-1,Math.ceil(op.x+op.r)),Math.min(H-1,Math.ceil(op.y+op.r))]);
+    const x0=Math.min(...boxes.map(b=>b[0])),y0=Math.min(...boxes.map(b=>b[1])),x1=Math.max(...boxes.map(b=>b[2])),y1=Math.max(...boxes.map(b=>b[3]));
+    if(x1<x0||y1<y0)return inp;
+    const fw=x1-x0+1,fld=new Float32Array(fw*(y1-y0+1)*2);
+    for(let n=0;n<ops.length;n++){
+      const op=ops[n],R=op.r,R2=R*R,[bx0,by0,bx1,by1]=boxes[n];
       for(let y=by0;y<=by1;y++)for(let x=bx0;x<=bx1;x++){
         const ddx=x-op.x,ddy=y-op.y,d2=ddx*ddx+ddy*ddy;if(d2>=R2)continue;
-        const q=1-d2/R2,f=q*q,k=(y*W+x)*2;
+        const q=1-d2/R2,f=q*q,k=((y-y0)*fw+x-x0)*2;
         if(op.t==='p'){fld[k]+=op.dx*f;fld[k+1]+=op.dy*f;}
         else if(op.t==='v'){const dd=ddx*op.ux+ddy*op.uy;fld[k]+=op.ux*dd*op.s*f;fld[k+1]+=op.uy*dd*op.s*f;}
         else{fld[k]+=ddx*op.s*f;fld[k+1]+=ddy*op.s*f;}
@@ -553,7 +563,7 @@ export class Pipe{
     }
     const out=new Uint8ClampedArray(inp);
     for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
-      const k=(y*W+x)*2,ox=fld[k],oy=fld[k+1];
+      const k=((y-y0)*fw+x-x0)*2,ox=fld[k],oy=fld[k+1];
       if(ox*ox+oy*oy<1e-4)continue;
       let sx=x-ox,sy=y-oy;sx=sx<0?0:sx>W-1.001?W-1.001:sx;sy=sy<0?0:sy>H-1.001?H-1.001:sy;
       const ix=sx|0,iy=sy|0,fx=sx-ix,fy=sy-iy,a=(iy*W+ix)*4,b=a+4,c=a+W*4,d=c+4,o=(y*W+x)*4;
